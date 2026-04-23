@@ -1,20 +1,20 @@
 === AICOM - AI Commander ===
 Contributors: dudaster
-Tags: mcp, ai, automation, rest-api, ai-agent
+Tags: mcp, ai, automation, rest-api, ai-agent, claude, claude-code, openclaw, celine, goose
 Requires at least: 6.0
 Tested up to: 6.9
-Stable tag: 2.0.0
+Stable tag: 2.0.1
 Requires PHP: 7.4
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Let AI agents control your site via MCP. API key auth, scope control, safety locks, audit logging and 87 tools for WP, WooCommerce, Elementor.
+Control WordPress with Claude Code, OpenClaw, Celine, Goose and any AI agent via MCP. API key auth, scope control, safety locks, audit logging and 87 tools.
 
 == Description ==
 
-**AICOM - AI Commander for WordPress** turns your WordPress site into an MCP (Model Context Protocol) server, giving AI agents, automation tools, and platforms like OpenClaw direct, structured access to your WordPress content, settings, and data.
+**AICOM - AI Commander** turns your WordPress site into an MCP (Model Context Protocol) server, giving AI agents direct, structured access to your WordPress content, settings, and data.
 
-No more copy-pasting between your AI assistant and WordPress. No more manual repetitive tasks. Describe what you want, and your AI agent does it.
+Control your WordPress site through **Claude Code**, **OpenClaw**, **Celine**, **Goose**, and any other MCP-compatible AI agent. No more copy-pasting between your AI assistant and WordPress. No more manual repetitive tasks. Describe what you want, and your AI agent does it.
 
 = What can you do with AICOM? =
 
@@ -31,7 +31,9 @@ No more copy-pasting between your AI assistant and WordPress. No more manual rep
 * **Developers** building AI-powered WordPress tools or integrations
 * **Agencies** automating client site management with AI agents
 * **Content teams** using AI writing assistants and wanting direct WordPress integration
-* **OpenClaw users** — AICOM works with the OpenClaw AI platform as a WordPress MCP connector
+* **Claude Code users** — use AICOM as an MCP server directly from your terminal with Claude Code
+* **OpenClaw users** — AICOM works with the OpenClaw AI platform as a native WordPress MCP connector
+* **Celine & Goose users** — connect Celine or Goose to your WordPress site via AICOM's MCP endpoint
 * **Anyone** using Claude, ChatGPT, Gemini, or other AI agents who wants them to directly control a WordPress site
 
 = How it works =
@@ -157,6 +159,10 @@ Yes. Each API key has an optional IP allowlist. If set, requests from any other 
 5. **Modules** — Overview cards for all 7 modules (WordPress Core, Media, Users, Backup, WooCommerce, Elementor, Polylang) with active/inactive status and tool count, followed by the complete list of all 87 registered tools with their class, required scopes, and flags.
 
 == Changelog ==
+
+= 2.0.1 =
+* Fix: pll.post.link_translation and pll.term.link_translation now preserve existing translation group members when adding a new language — previously a third language (e.g. UK) was dropped when linking two posts
+* Changed: link_translation tools now accept a translations map {"lang": id} instead of pairs, supporting any number of languages in a single call
 
 = 2.0.0 =
 * Complete rewrite with modular, autoloaded architecture

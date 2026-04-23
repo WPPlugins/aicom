@@ -60,13 +60,10 @@ class AICOM_Module_Polylang extends AICOM_Module_Base {
             'class'           => 'admin_sensitive',
             'required_scopes' => [ 'write.wp.posts', $scopes ],
             'dependency'      => $dep,
-            'description'     => 'Link two posts as translations of each other (confirm=true required).',
+            'description'     => 'Link posts as translations. Pass translations as {"en": 123, "ro": 456, "uk": 789}. Existing group members not mentioned are preserved.',
             'input_schema'    => [
-                'post_id_1' => [ 'type' => 'integer', 'required' => true, 'description' => 'ID of first post.' ],
-                'post_id_2' => [ 'type' => 'integer', 'required' => true, 'description' => 'ID of second post.' ],
-                'lang_1'    => [ 'type' => 'string',  'required' => true, 'description' => 'Language slug of post_id_1 (e.g. "en").' ],
-                'lang_2'    => [ 'type' => 'string',  'required' => true, 'description' => 'Language slug of post_id_2 (e.g. "ro").' ],
-                'confirm'   => [ 'type' => 'boolean', 'required' => true, 'description' => 'Must be true to execute.' ],
+                'translations' => [ 'type' => 'object', 'required' => true, 'description' => 'Map of language_slug => post_id for all translations to link.' ],
+                'confirm'      => [ 'type' => 'boolean', 'required' => true, 'description' => 'Must be true to execute.' ],
             ],
             'handler'         => [ $this, 'handle_post_link_translation' ],
         ] );
@@ -121,13 +118,10 @@ class AICOM_Module_Polylang extends AICOM_Module_Base {
             'class'           => 'admin_sensitive',
             'required_scopes' => [ 'manage.taxonomies', $scopes ],
             'dependency'      => $dep,
-            'description'     => 'Link two terms as translations of each other (confirm=true required).',
+            'description'     => 'Link terms as translations. Pass translations as {"en": 5, "ro": 8, "uk": 11}. Existing group members not mentioned are preserved.',
             'input_schema'    => [
-                'term_id_1' => [ 'type' => 'integer', 'required' => true, 'description' => 'ID of first term.' ],
-                'term_id_2' => [ 'type' => 'integer', 'required' => true, 'description' => 'ID of second term.' ],
-                'lang_1'    => [ 'type' => 'string',  'required' => true, 'description' => 'Language slug of term_id_1.' ],
-                'lang_2'    => [ 'type' => 'string',  'required' => true, 'description' => 'Language slug of term_id_2.' ],
-                'confirm'   => [ 'type' => 'boolean', 'required' => true, 'description' => 'Must be true to execute.' ],
+                'translations' => [ 'type' => 'object', 'required' => true, 'description' => 'Map of language_slug => term_id for all translations to link.' ],
+                'confirm'      => [ 'type' => 'boolean', 'required' => true, 'description' => 'Must be true to execute.' ],
             ],
             'handler'         => [ $this, 'handle_term_link_translation' ],
         ] );
@@ -201,26 +195,48 @@ class AICOM_Module_Polylang extends AICOM_Module_Base {
     }
 
     public function handle_post_link_translation( array $args, array $key_record, bool $dry_run ): array {
-        $post_id_1 = $this->require_int( $args, 'post_id_1' );
-        $post_id_2 = $this->require_int( $args, 'post_id_2' );
-        $lang_1    = sanitize_key( $args['lang_1'] ?? '' );
-        $lang_2    = sanitize_key( $args['lang_2'] ?? '' );
+        $translations = $args['translations'] ?? null;
 
-        if ( ! $post_id_1 || ! $post_id_2 || ! $lang_1 || ! $lang_2 ) {
-            return $this->err( 'MISSING_PARAM', 'Parameters post_id_1, post_id_2, lang_1, lang_2 are required', 'validation_failed' );
+        if ( ! is_array( $translations ) || empty( $translations ) ) {
+            return $this->err( 'MISSING_PARAM', 'Parameter translations must be an object mapping language slugs to post IDs.', 'validation_failed' );
+        }
+
+        // Sanitize and validate each entry
+        $new_map = [];
+        foreach ( $translations as $lang => $post_id ) {
+            $lang    = sanitize_key( $lang );
+            $post_id = (int) $post_id;
+            if ( ! $lang || ! $post_id ) {
+                return $this->err( 'INVALID_PARAM', "Invalid entry in translations: lang=$lang post_id=$post_id", 'validation_failed' );
+            }
+            $new_map[ $lang ] = $post_id;
         }
 
         if ( $dry_run ) {
-            return $this->ok( [ 'dry_run' => true, 'would_link' => [ $post_id_1 => $lang_1, $post_id_2 => $lang_2 ] ] );
+            return $this->ok( [ 'dry_run' => true, 'would_link' => $new_map ] );
+        }
+
+        // Merge with existing translation groups so we never drop languages not mentioned
+        $merged = $new_map;
+        if ( function_exists( 'pll_get_post_translations' ) ) {
+            foreach ( $new_map as $post_id ) {
+                $existing = pll_get_post_translations( $post_id );
+                foreach ( $existing as $existing_lang => $existing_id ) {
+                    // New map takes precedence; only add languages not already specified
+                    if ( ! isset( $merged[ $existing_lang ] ) ) {
+                        $merged[ $existing_lang ] = $existing_id;
+                    }
+                }
+            }
         }
 
         if ( function_exists( 'pll_save_post_translations' ) ) {
-            pll_save_post_translations( [ $lang_1 => $post_id_1, $lang_2 => $post_id_2 ] );
+            pll_save_post_translations( $merged );
         }
 
         return $this->ok(
-            [ 'linked' => true, 'posts' => [ $post_id_1, $post_id_2 ] ],
-            [ 'target_type' => 'pll_translation', 'target_id' => "$post_id_1-$post_id_2" ]
+            [ 'linked' => true, 'group' => $merged ],
+            [ 'target_type' => 'pll_translation', 'target_id' => implode( '-', array_values( $merged ) ) ]
         );
     }
 
@@ -297,26 +313,46 @@ class AICOM_Module_Polylang extends AICOM_Module_Base {
     }
 
     public function handle_term_link_translation( array $args, array $key_record, bool $dry_run ): array {
-        $term_id_1 = $this->require_int( $args, 'term_id_1' );
-        $term_id_2 = $this->require_int( $args, 'term_id_2' );
-        $lang_1    = sanitize_key( $args['lang_1'] ?? '' );
-        $lang_2    = sanitize_key( $args['lang_2'] ?? '' );
+        $translations = $args['translations'] ?? null;
 
-        if ( ! $term_id_1 || ! $term_id_2 || ! $lang_1 || ! $lang_2 ) {
-            return $this->err( 'MISSING_PARAM', 'Parameters term_id_1, term_id_2, lang_1, lang_2 are required', 'validation_failed' );
+        if ( ! is_array( $translations ) || empty( $translations ) ) {
+            return $this->err( 'MISSING_PARAM', 'Parameter translations must be an object mapping language slugs to term IDs.', 'validation_failed' );
+        }
+
+        $new_map = [];
+        foreach ( $translations as $lang => $term_id ) {
+            $lang    = sanitize_key( $lang );
+            $term_id = (int) $term_id;
+            if ( ! $lang || ! $term_id ) {
+                return $this->err( 'INVALID_PARAM', "Invalid entry in translations: lang=$lang term_id=$term_id", 'validation_failed' );
+            }
+            $new_map[ $lang ] = $term_id;
         }
 
         if ( $dry_run ) {
-            return $this->ok( [ 'dry_run' => true, 'would_link_terms' => [ $term_id_1, $term_id_2 ] ] );
+            return $this->ok( [ 'dry_run' => true, 'would_link' => $new_map ] );
+        }
+
+        // Merge with existing groups so we never drop languages not mentioned
+        $merged = $new_map;
+        if ( function_exists( 'pll_get_term_translations' ) ) {
+            foreach ( $new_map as $term_id ) {
+                $existing = pll_get_term_translations( $term_id );
+                foreach ( $existing as $existing_lang => $existing_id ) {
+                    if ( ! isset( $merged[ $existing_lang ] ) ) {
+                        $merged[ $existing_lang ] = $existing_id;
+                    }
+                }
+            }
         }
 
         if ( function_exists( 'pll_save_term_translations' ) ) {
-            pll_save_term_translations( [ $lang_1 => $term_id_1, $lang_2 => $term_id_2 ] );
+            pll_save_term_translations( $merged );
         }
 
         return $this->ok(
-            [ 'linked' => true, 'terms' => [ $term_id_1, $term_id_2 ] ],
-            [ 'target_type' => 'pll_term_translation', 'target_id' => "$term_id_1-$term_id_2" ]
+            [ 'linked' => true, 'group' => $merged ],
+            [ 'target_type' => 'pll_term_translation', 'target_id' => implode( '-', array_values( $merged ) ) ]
         );
     }
 }
