@@ -118,10 +118,8 @@ class AICOM_Module_Polylang extends AICOM_Module_Base {
             'class'           => 'read',
             'required_scopes' => [ 'read.wp', $scopes ],
             'dependency'      => $dep,
-            'description'     => 'List all registered Polylang strings with their current translations per language.',
-            'input_schema'    => [
-                'group' => [ 'type' => 'string', 'description' => 'Filter by group name (e.g. "WordPress", "polylang"). Omit for all groups.' ],
-            ],
+            'description'     => 'List WordPress core strings with their current translations per language. Works on Polylang free and Pro.',
+            'input_schema'    => [],
             'handler'         => [ $this, 'handle_strings_list' ],
         ] );
 
@@ -129,10 +127,11 @@ class AICOM_Module_Polylang extends AICOM_Module_Base {
             'class'           => 'read',
             'required_scopes' => [ 'read.wp', $scopes ],
             'dependency'      => $dep,
-            'description'     => 'Get a registered Polylang string and all its translations.',
+            'description'     => 'Get a WordPress core string and all its Polylang translations. Use wp_option (e.g. "blogdescription") or name+group.',
             'input_schema'    => [
-                'name'  => [ 'type' => 'string', 'required' => true, 'description' => 'Registered string name (e.g. "Site Tagline").' ],
-                'group' => [ 'type' => 'string', 'required' => true, 'description' => 'String group (e.g. "WordPress").' ],
+                'wp_option' => [ 'type' => 'string', 'description' => 'WP option name: blogname, blogdescription, date_format, time_format.' ],
+                'name'      => [ 'type' => 'string', 'description' => 'Polylang string name (alternative to wp_option).' ],
+                'group'     => [ 'type' => 'string', 'description' => 'Polylang string group (required when using name).' ],
             ],
             'handler'         => [ $this, 'handle_string_get' ],
         ] );
@@ -142,10 +141,11 @@ class AICOM_Module_Polylang extends AICOM_Module_Base {
             'required_scopes'  => [ 'write.wp.posts', $scopes ],
             'supports_dry_run' => true,
             'dependency'       => $dep,
-            'description'      => 'Set the translation of a registered Polylang string for a specific language.',
+            'description'      => 'Set the Polylang translation of a string for a specific language. Works on free and Pro. Use wp_option for WordPress core strings.',
             'input_schema'     => [
-                'name'        => [ 'type' => 'string', 'required' => true, 'description' => 'Registered string name (e.g. "Site Tagline").' ],
-                'group'       => [ 'type' => 'string', 'required' => true, 'description' => 'String group (e.g. "WordPress").' ],
+                'wp_option'   => [ 'type' => 'string', 'description' => 'WP option name to translate: blogname, blogdescription, date_format, time_format.' ],
+                'name'        => [ 'type' => 'string', 'description' => 'Polylang string name (alternative to wp_option, requires pll_get_strings — Polylang Pro).' ],
+                'group'       => [ 'type' => 'string', 'description' => 'String group (required when using name).' ],
                 'language'    => [ 'type' => 'string', 'required' => true, 'description' => 'Language slug (e.g. "ro", "en", "uk").' ],
                 'translation' => [ 'type' => 'string', 'required' => true, 'description' => 'Translated string value.' ],
             ],
@@ -302,105 +302,144 @@ class AICOM_Module_Polylang extends AICOM_Module_Base {
         );
     }
 
-    public function handle_strings_list( array $args, array $key_record, bool $dry_run ): array {
-        if ( ! function_exists( 'pll_get_strings' ) || ! function_exists( 'pll_languages_list' ) ) {
-            return $this->err( 'UNAVAILABLE', 'pll_get_strings not available in this Polylang version', 'error', 500 );
+    // Known WordPress core strings that Polylang translates in both free and Pro.
+    // Maps wp_option_name => [ 'name' => PLL string name, 'group' => PLL group ]
+    private function wp_core_strings(): array {
+        return [
+            'blogname'        => [ 'name' => 'Site Title',   'group' => 'WordPress' ],
+            'blogdescription' => [ 'name' => 'Site Tagline', 'group' => 'WordPress' ],
+            'date_format'     => [ 'name' => 'Date Format',  'group' => 'WordPress' ],
+            'time_format'     => [ 'name' => 'Time Format',  'group' => 'WordPress' ],
+        ];
+    }
+
+    // Resolve the original string value from either wp_option or name+group (Pro).
+    // Returns [ 'original' => string, 'label' => string ] or WP_Error string on failure.
+    private function resolve_original( array $args ): array {
+        $wp_option = sanitize_key( $args['wp_option'] ?? '' );
+
+        if ( $wp_option ) {
+            $map = $this->wp_core_strings();
+            if ( ! isset( $map[ $wp_option ] ) ) {
+                return [ 'error' => "wp_option '$wp_option' is not a supported core string. Supported: " . implode( ', ', array_keys( $map ) ) ];
+            }
+            $original = get_option( $wp_option );
+            if ( $original === false ) {
+                return [ 'error' => "WordPress option '$wp_option' not found" ];
+            }
+            return [ 'original' => (string) $original, 'label' => $map[ $wp_option ]['name'] . ' (' . $wp_option . ')' ];
         }
 
-        $filter_group = sanitize_text_field( $args['group'] ?? '' );
-        $all_strings  = pll_get_strings();
-        $lang_slugs   = pll_languages_list( [ 'fields' => 'slug' ] );
+        // Fall back to pll_get_strings (Polylang Pro)
+        $name  = sanitize_text_field( $args['name'] ?? '' );
+        $group = sanitize_text_field( $args['group'] ?? '' );
+        if ( ! $name || ! $group ) {
+            return [ 'error' => 'Provide wp_option (e.g. "blogdescription") or name+group for Polylang Pro.' ];
+        }
+        if ( ! function_exists( 'pll_get_strings' ) ) {
+            return [ 'error' => 'pll_get_strings() not available (Polylang Pro required for name+group lookup). Use wp_option instead.' ];
+        }
+        foreach ( pll_get_strings() as $s ) {
+            if ( $s['name'] === $name && $s['group'] === $group ) {
+                return [ 'original' => $s['string'], 'label' => "$group/$name" ];
+            }
+        }
+        return [ 'error' => "String '$name' in group '$group' not found." ];
+    }
 
-        $result = [];
-        foreach ( $all_strings as $s ) {
-            if ( $filter_group && $s['group'] !== $filter_group ) {
+    public function handle_strings_list( array $args, array $key_record, bool $dry_run ): array {
+        if ( ! function_exists( 'pll_languages_list' ) ) {
+            return $this->err( 'UNAVAILABLE', 'Polylang not initialised', 'error', 500 );
+        }
+
+        $lang_slugs = pll_languages_list( [ 'fields' => 'slug' ] );
+        $result     = [];
+
+        // Always include known WP core strings
+        foreach ( $this->wp_core_strings() as $option => $meta ) {
+            $original = get_option( $option );
+            if ( $original === false ) {
                 continue;
             }
             $translations = [];
             foreach ( $lang_slugs as $lang ) {
-                $translations[ $lang ] = pll_translate_string( $s['string'], $lang );
+                $translations[ $lang ] = function_exists( 'pll_translate_string' )
+                    ? pll_translate_string( (string) $original, $lang )
+                    : '';
             }
             $result[] = [
-                'name'        => $s['name'],
-                'string'      => $s['string'],
-                'group'       => $s['group'],
-                'multiline'   => ! empty( $s['multiline'] ),
+                'wp_option'    => $option,
+                'name'         => $meta['name'],
+                'group'        => $meta['group'],
+                'original'     => $original,
                 'translations' => $translations,
             ];
+        }
+
+        // Append extra strings from Polylang Pro if available
+        if ( function_exists( 'pll_get_strings' ) ) {
+            $core_originals = array_map( 'get_option', array_keys( $this->wp_core_strings() ) );
+            foreach ( pll_get_strings() as $s ) {
+                if ( in_array( $s['string'], $core_originals, true ) ) {
+                    continue; // already listed above
+                }
+                $translations = [];
+                foreach ( $lang_slugs as $lang ) {
+                    $translations[ $lang ] = pll_translate_string( $s['string'], $lang );
+                }
+                $result[] = [
+                    'wp_option'    => null,
+                    'name'         => $s['name'],
+                    'group'        => $s['group'],
+                    'original'     => $s['string'],
+                    'translations' => $translations,
+                ];
+            }
         }
 
         return $this->ok( [ 'strings' => $result, 'total' => count( $result ) ] );
     }
 
     public function handle_string_get( array $args, array $key_record, bool $dry_run ): array {
-        $name  = sanitize_text_field( $args['name'] ?? '' );
-        $group = sanitize_text_field( $args['group'] ?? '' );
-
-        if ( ! $name || ! $group ) {
-            return $this->err( 'MISSING_PARAM', 'Parameters name and group are required', 'validation_failed' );
+        $resolved = $this->resolve_original( $args );
+        if ( isset( $resolved['error'] ) ) {
+            return $this->err( 'INVALID_PARAM', $resolved['error'], 'validation_failed', 400 );
         }
 
-        if ( ! function_exists( 'pll_get_strings' ) ) {
-            return $this->err( 'UNAVAILABLE', 'pll_get_strings not available in this Polylang version', 'error', 500 );
-        }
+        $original   = $resolved['original'];
+        $lang_slugs = pll_languages_list( [ 'fields' => 'slug' ] );
 
-        $found = null;
-        foreach ( pll_get_strings() as $s ) {
-            if ( $s['name'] === $name && $s['group'] === $group ) {
-                $found = $s;
-                break;
-            }
-        }
-
-        if ( ! $found ) {
-            return $this->err( 'NOT_FOUND', "String '$name' in group '$group' not found", 'error', 404 );
-        }
-
-        $lang_slugs   = pll_languages_list( [ 'fields' => 'slug' ] );
         $translations = [];
         foreach ( $lang_slugs as $lang ) {
-            $translations[ $lang ] = pll_translate_string( $found['string'], $lang );
+            $translations[ $lang ] = function_exists( 'pll_translate_string' )
+                ? pll_translate_string( $original, $lang )
+                : '';
         }
 
         return $this->ok( [
-            'name'         => $found['name'],
-            'string'       => $found['string'],
-            'group'        => $found['group'],
-            'multiline'    => ! empty( $found['multiline'] ),
+            'label'        => $resolved['label'],
+            'original'     => $original,
             'translations' => $translations,
         ] );
     }
 
     public function handle_string_set( array $args, array $key_record, bool $dry_run ): array {
-        $name        = sanitize_text_field( $args['name'] ?? '' );
-        $group       = sanitize_text_field( $args['group'] ?? '' );
         $language    = sanitize_key( $args['language'] ?? '' );
-        $translation = $args['translation'] ?? '';
+        $translation = $args['translation'] ?? null;
 
-        if ( ! $name || ! $group || ! $language ) {
-            return $this->err( 'MISSING_PARAM', 'Parameters name, group and language are required', 'validation_failed' );
+        if ( ! $language || $translation === null ) {
+            return $this->err( 'MISSING_PARAM', 'Parameters language and translation are required', 'validation_failed' );
         }
 
         if ( ! AICOM_Policy_Engine::check_language_allowlist( $key_record, $language ) ) {
             return $this->err( 'DENIED_ALLOWLIST', "Language not in allowlist: $language", 'denied_allowlist', 403 );
         }
 
-        if ( ! function_exists( 'pll_get_strings' ) ) {
-            return $this->err( 'UNAVAILABLE', 'pll_get_strings not available in this Polylang version', 'error', 500 );
+        $resolved = $this->resolve_original( $args );
+        if ( isset( $resolved['error'] ) ) {
+            return $this->err( 'INVALID_PARAM', $resolved['error'], 'validation_failed', 400 );
         }
-
-        // Find the original string value
-        $found = null;
-        foreach ( pll_get_strings() as $s ) {
-            if ( $s['name'] === $name && $s['group'] === $group ) {
-                $found = $s;
-                break;
-            }
-        }
-
-        if ( ! $found ) {
-            return $this->err( 'NOT_FOUND', "String '$name' in group '$group' not found. Use pll.strings.list to see available strings.", 'error', 404 );
-        }
+        $original = $resolved['original'];
 
         if ( ! isset( PLL()->model ) || ! method_exists( PLL()->model, 'get_language' ) ) {
             return $this->err( 'UNAVAILABLE', 'Polylang model not initialised', 'error', 500 );
@@ -411,34 +450,34 @@ class AICOM_Module_Polylang extends AICOM_Module_Base {
             return $this->err( 'NOT_FOUND', "Language not found: $language", 'error', 404 );
         }
 
+        if ( ! class_exists( 'PLL_MO' ) ) {
+            return $this->err( 'UNAVAILABLE', 'PLL_MO class not available', 'error', 500 );
+        }
+
         if ( $dry_run ) {
             return $this->ok( [
                 'dry_run'     => true,
-                'name'        => $name,
-                'group'       => $group,
+                'label'       => $resolved['label'],
+                'original'    => $original,
                 'language'    => $language,
                 'translation' => $translation,
             ] );
         }
 
-        if ( ! class_exists( 'PLL_MO' ) ) {
-            return $this->err( 'UNAVAILABLE', 'PLL_MO class not available', 'error', 500 );
-        }
-
         $mo = new PLL_MO();
         $mo->import_from_db( $lang_obj );
-        $mo->add_entry( $mo->make_entry( $found['string'], $translation ) );
+        $mo->add_entry( $mo->make_entry( $original, (string) $translation ) );
         $mo->export_to_db( $lang_obj );
 
         return $this->ok(
             [
-                'name'        => $name,
-                'group'       => $group,
+                'label'       => $resolved['label'],
+                'original'    => $original,
                 'language'    => $language,
                 'translation' => $translation,
                 'updated'     => true,
             ],
-            [ 'target_type' => 'pll_string', 'target_id' => "$group/$name/$language" ]
+            [ 'target_type' => 'pll_string', 'target_id' => $resolved['label'] . '/' . $language ]
         );
     }
 

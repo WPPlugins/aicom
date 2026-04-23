@@ -3,7 +3,7 @@ Contributors: dudaster
 Tags: mcp, ai, automation, rest-api, ai-agent, claude, claude-code, openclaw, celine, goose
 Requires at least: 6.0
 Tested up to: 6.9
-Stable tag: 2.0.3
+Stable tag: 2.0.4
 Requires PHP: 7.4
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -160,8 +160,12 @@ Yes. Each API key has an optional IP allowlist. If set, requests from any other 
 
 == Changelog ==
 
+= 2.0.4 =
+* Fix: pll.strings.list, pll.string.get, pll.string.set no longer depend on pll_get_strings() (Polylang Pro only) — now works on Polylang free via direct PLL_MO access
+* WordPress core strings (blogname, blogdescription, date_format, time_format) can be set per-language using wp_option parameter without Polylang Pro
+
 = 2.0.3 =
-* New: pll.strings.list — list all registered Polylang strings with current translations per language, filterable by group
+* New: pll.strings.list — list all registered Polylang strings with current translations per language
 * New: pll.string.get — get a specific string and all its translations
 * New: pll.string.set — set the translation of a registered string for a specific language (supports dry-run)
 
