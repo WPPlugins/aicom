@@ -302,6 +302,20 @@ class AICOM_Module_Polylang extends AICOM_Module_Base {
         );
     }
 
+    // Returns a PLL_Language object by slug without relying on PLL()->model,
+    // which may be null in REST API / fallback endpoint contexts.
+    private function get_pll_language( string $slug ) {
+        if ( ! function_exists( 'pll_languages_list' ) ) {
+            return null;
+        }
+        foreach ( pll_languages_list( [ 'fields' => false ] ) as $lang ) {
+            if ( isset( $lang->slug ) && $lang->slug === $slug ) {
+                return $lang;
+            }
+        }
+        return null;
+    }
+
     // Known WordPress core strings that Polylang translates in both free and Pro.
     // Maps wp_option_name => [ 'name' => PLL string name, 'group' => PLL group ]
     private function wp_core_strings(): array {
@@ -441,17 +455,13 @@ class AICOM_Module_Polylang extends AICOM_Module_Base {
         }
         $original = $resolved['original'];
 
-        if ( ! isset( PLL()->model ) || ! method_exists( PLL()->model, 'get_language' ) ) {
-            return $this->err( 'UNAVAILABLE', 'Polylang model not initialised', 'error', 500 );
-        }
-
-        $lang_obj = PLL()->model->get_language( $language );
-        if ( ! $lang_obj ) {
-            return $this->err( 'NOT_FOUND', "Language not found: $language", 'error', 404 );
-        }
-
         if ( ! class_exists( 'PLL_MO' ) ) {
             return $this->err( 'UNAVAILABLE', 'PLL_MO class not available', 'error', 500 );
+        }
+
+        $lang_obj = $this->get_pll_language( $language );
+        if ( ! $lang_obj ) {
+            return $this->err( 'NOT_FOUND', "Language not found: $language", 'error', 404 );
         }
 
         if ( $dry_run ) {
