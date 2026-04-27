@@ -124,6 +124,42 @@ class AICOM_Auth {
     }
 
     /**
+     * Suspend a key temporarily (status → suspended). Reversible via unsuspend_key().
+     */
+    public static function suspend_key( int $key_id ): bool {
+        global $wpdb;
+
+        $rows = $wpdb->update(
+            $wpdb->prefix . 'aicom_api_keys',
+            [
+                'status'     => 'suspended',
+                'updated_at' => current_time( 'mysql', true ),
+            ],
+            [ 'id' => $key_id, 'status' => 'active' ]
+        );
+
+        return $rows !== false && $rows > 0;
+    }
+
+    /**
+     * Unsuspend a key (status → active). Only works on suspended keys.
+     */
+    public static function unsuspend_key( int $key_id ): bool {
+        global $wpdb;
+
+        $rows = $wpdb->update(
+            $wpdb->prefix . 'aicom_api_keys',
+            [
+                'status'     => 'active',
+                'updated_at' => current_time( 'mysql', true ),
+            ],
+            [ 'id' => $key_id, 'status' => 'suspended' ]
+        );
+
+        return $rows !== false && $rows > 0;
+    }
+
+    /**
      * Revoke a key immediately (status → revoked).
      */
     public static function revoke_key( int $key_id ): bool {

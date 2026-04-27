@@ -146,6 +146,14 @@ class AICOM_Admin {
                 $this->handle_revoke_key( absint( wp_unslash( $_POST['key_id'] ?? 0 ) ) );
                 break;
 
+            case 'suspend_key':
+                $this->handle_suspend_key( absint( wp_unslash( $_POST['key_id'] ?? 0 ) ) );
+                break;
+
+            case 'unsuspend_key':
+                $this->handle_unsuspend_key( absint( wp_unslash( $_POST['key_id'] ?? 0 ) ) );
+                break;
+
             case 'delete_backup':
                 $this->handle_delete_backup( absint( wp_unslash( $_POST['backup_id'] ?? 0 ) ) );
                 break;
@@ -214,6 +222,18 @@ class AICOM_Admin {
     private function handle_revoke_key( int $key_id ): void {
         AICOM_Auth::revoke_key( $key_id );
         wp_safe_redirect( admin_url( 'admin.php?page=aicom-api-keys&revoked=' . $key_id ) );
+        exit;
+    }
+
+    private function handle_suspend_key( int $key_id ): void {
+        AICOM_Auth::suspend_key( $key_id );
+        wp_safe_redirect( admin_url( 'admin.php?page=aicom-api-keys&suspended=' . $key_id ) );
+        exit;
+    }
+
+    private function handle_unsuspend_key( int $key_id ): void {
+        AICOM_Auth::unsuspend_key( $key_id );
+        wp_safe_redirect( admin_url( 'admin.php?page=aicom-api-keys&unsuspended=' . $key_id ) );
         exit;
     }
 
