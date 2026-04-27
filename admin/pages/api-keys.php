@@ -31,6 +31,7 @@ $all_scopes = [
     'delete.users'                     => 'Delete Users',
     'manage.roles'                     => 'Manage Roles',
     'manage.menus'                     => 'Nav Menus',
+    'manage.plugins'                   => 'Plugins (list & update)',
     'manage.backups'                   => 'Backup & Restore',
     'manage.wordpress.settings'        => 'WP Options/Settings',
 ];
