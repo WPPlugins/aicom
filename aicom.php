@@ -3,7 +3,7 @@
  * Plugin Name:       AICOM - AI Commander
  * Plugin URI:        https://wordpress.org/plugins/aicom/
  * Description:       Let AI agents control your site via MCP. API key auth, scope control, safety locks, audit logging and 87 tools for WP, WooCommerce, Elementor.
- * Version:           2.1.1
+ * Version:           2.2.0
  * Author:            dudaster
  * Author URI:        https://profiles.wordpress.org/dudaster/
  * License:           GPL-2.0-or-later
@@ -18,7 +18,7 @@
 defined( 'ABSPATH' ) || exit;
 
 // ── Constants ──────────────────────────────────────────────────────────────
-define( 'AICOM_VERSION', '2.1.1' );
+define( 'AICOM_VERSION', '2.2.0' );
 define( 'AICOM_DIR',     plugin_dir_path( __FILE__ ) );
 define( 'AICOM_URL',     plugin_dir_url( __FILE__ ) );
 
@@ -91,6 +91,12 @@ function aicom_boot(): void {
     }
     if ( AICOM_Module_Detector::is_ecs_active() ) {
         $modules[] = new AICOM_Module_ECS();
+    }
+    if ( AICOM_Module_Detector::is_clautron_active() ) {
+        $modules[] = new AICOM_Module_Clautron();
+    }
+    if ( AICOM_Module_Detector::is_yoast_active() ) {
+        $modules[] = new AICOM_Module_Yoast();
     }
 
     foreach ( $modules as $module ) {
