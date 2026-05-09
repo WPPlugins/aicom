@@ -5,7 +5,7 @@
  */
 class AICOM_DB {
 
-    const DB_VERSION    = '4.0';
+    const DB_VERSION    = '4.2';
     const VERSION_OPT   = 'aicom_db_version';
 
     public static function install(): void {
@@ -75,6 +75,17 @@ class AICOM_DB {
             $wpdb->show_errors();
         }
 
+        // v4.1: add aicom_presets table for user-defined scope presets.
+        // dbDelta in create_tables() handles the actual CREATE; nothing to ALTER here.
+
+        // v4.2: add expires_at to api_keys for TTL / scheduled expiry.
+        if ( version_compare( $current, '4.2', '<' ) ) {
+            $wpdb->hide_errors();
+            $wpdb->query( "ALTER TABLE {$wpdb->prefix}aicom_api_keys
+                ADD COLUMN IF NOT EXISTS expires_at DATETIME NULL AFTER revoked_at" );
+            $wpdb->show_errors();
+        }
+
         // v4.0: rename tables from acl_* → aicom_* (second rebrand).
         if ( version_compare( $current, '4.0', '<' ) ) {
             $wpdb->hide_errors();
@@ -116,6 +127,7 @@ class AICOM_DB {
             updated_at          DATETIME        NOT NULL,
             created_by_user_id  BIGINT UNSIGNED NULL,
             revoked_at          DATETIME        NULL,
+            expires_at          DATETIME        NULL,
             PRIMARY KEY  (id),
             KEY idx_key_prefix (key_prefix),
             KEY idx_status     (status)
@@ -166,8 +178,20 @@ class AICOM_DB {
             KEY idx_target     (target_type, target_id)
         ) $charset;";
 
+        // ── User Presets ──────────────────────────────────────────────────
+        $sql_presets = "CREATE TABLE {$wpdb->prefix}aicom_presets (
+            id                  BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+            name                VARCHAR(191)    NOT NULL,
+            scopes_json         LONGTEXT        NOT NULL,
+            created_at          DATETIME        NOT NULL,
+            created_by_user_id  BIGINT UNSIGNED NULL,
+            PRIMARY KEY (id),
+            KEY idx_created_at (created_at)
+        ) $charset;";
+
         dbDelta( $sql_keys );
         dbDelta( $sql_logs );
         dbDelta( $sql_backups );
+        dbDelta( $sql_presets );
     }
 }

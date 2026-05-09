@@ -11,10 +11,12 @@ class AICOM_Admin {
     const NONCE_ACTION = 'aicom_admin';
 
     public function __construct() {
-        add_action( 'admin_menu',          [ $this, 'register_menus' ] );
+        add_action( 'admin_menu',            [ $this, 'register_menus' ] );
         add_action( 'admin_enqueue_scripts', [ $this, 'enqueue_assets' ] );
         add_action( 'admin_post_aicom_save', [ $this, 'handle_post' ] );
+        add_action( 'admin_notices',         [ $this, 'display_key_notice' ] );
         add_filter( 'plugin_action_links_aicom/aicom.php', [ $this, 'plugin_action_links' ] );
+        add_action( 'aicom_expire_keys',     [ 'AICOM_Auth', 'expire_overdue_keys' ] );
     }
 
     public function plugin_action_links( array $links ): array {
@@ -106,6 +108,91 @@ class AICOM_Admin {
         require AICOM_DIR . 'admin/pages/backups.php';
     }
 
+    // ── Admin notices (key created / rotated) ─────────────────────────────
+
+    public function display_key_notice(): void {
+        $screen = get_current_screen();
+        if ( ! $screen || strpos( $screen->id ?? '', 'aicom' ) === false ) {
+            return;
+        }
+
+        $created    = isset( $_GET['created'] ) ? absint( $_GET['created'] ) : 0;
+        $rotated    = isset( $_GET['rotated'] ) ? absint( $_GET['rotated'] ) : 0;
+        $new_key_id = $created ?: $rotated;
+
+        if ( ! $new_key_id ) {
+            return;
+        }
+
+        $plain_key = get_transient( 'aicom_new_key_' . $new_key_id );
+        if ( ! $plain_key ) {
+            return;
+        }
+        delete_transient( 'aicom_new_key_' . $new_key_id );
+
+        $mcp_url      = get_site_url() . '/wp-json/aicom/v1/mcp';
+        $fallback_url = get_site_url() . '/?aicom=1';
+        /* translators: 1: MCP endpoint URL, 2: fallback URL, 3: API key */
+        $agent_text = sprintf(
+            __( "Connect to my WordPress site via MCP:\n\nEndpoint: %1\$s\nFallback: %2\$s\nAuthorization: Bearer %3\$s\n\nUse the endpoint and the Authorization header for every request. If the connection is refused or returns 401, retry the request with real browser headers (User-Agent, Accept, Accept-Language).", 'aicom' ),
+            $mcp_url, $fallback_url, $plain_key
+        );
+        $label = $created
+            ? __( 'Key created', 'aicom' )
+            : __( 'Key rotated', 'aicom' );
+        ?>
+        <div id="aicom-key-modal-overlay" style="display:none;position:fixed;inset:0;z-index:999999;background:rgba(15,23,42,.55);backdrop-filter:blur(2px);align-items:center;justify-content:center;">
+            <div id="aicom-key-modal" role="dialog" aria-modal="true" style="background:#fff;border-radius:12px;box-shadow:0 24px 64px rgba(15,23,42,.22);width:100%;max-width:560px;margin:20px;padding:32px;position:relative;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;">
+
+                <button id="aicom-key-modal-close" aria-label="<?php esc_attr_e( 'Close', 'aicom' ); ?>"
+                        style="position:absolute;top:16px;right:16px;background:none;border:none;cursor:pointer;color:#64748b;font-size:20px;line-height:1;padding:4px;">&#10005;</button>
+
+                <div style="display:flex;align-items:center;gap:10px;margin-bottom:20px;">
+                    <span style="background:#f0fdf4;border:1px solid #bbf7d0;color:#15803d;border-radius:6px;padding:4px 10px;font-size:0.78em;font-weight:700;letter-spacing:.4px;text-transform:uppercase;"><?php echo esc_html( $label ); ?></span>
+                    <span style="color:#dc2626;font-size:0.82em;font-weight:600;"><?php esc_html_e( 'Copy it now — won\'t be shown again', 'aicom' ); ?></span>
+                </div>
+
+                <p style="margin:0 0 6px;font-size:0.82em;font-weight:600;color:#334155;text-transform:uppercase;letter-spacing:.5px;"><?php esc_html_e( 'API Key', 'aicom' ); ?></p>
+                <div style="display:flex;gap:8px;margin-bottom:20px;">
+                    <input type="text" readonly value="<?php echo esc_attr( $plain_key ); ?>"
+                           id="aicom-plain-key"
+                           style="flex:1;font-family:monospace;font-size:13px;padding:9px 12px;border:1.5px solid #e2e8f0;border-radius:7px;background:#f8fafc;color:#0f172a;min-width:0;"
+                           onclick="this.select()" />
+                    <button class="button aicom-copy-btn" data-target="<?php echo esc_attr( $plain_key ); ?>"
+                            style="white-space:nowrap;flex-shrink:0;"><?php esc_html_e( 'Copy Key', 'aicom' ); ?></button>
+                </div>
+
+                <p style="margin:0 0 6px;font-size:0.82em;font-weight:600;color:#334155;text-transform:uppercase;letter-spacing:.5px;"><?php esc_html_e( 'Agent connect prompt', 'aicom' ); ?></p>
+                <p style="margin:0 0 8px;font-size:0.8em;color:#64748b;"><?php esc_html_e( 'Paste into OpenClaw or any MCP client:', 'aicom' ); ?></p>
+                <div style="display:flex;gap:8px;align-items:flex-start;">
+                    <textarea readonly rows="5"
+                              style="flex:1;font-family:monospace;font-size:11px;padding:9px 12px;border:1.5px solid #e2e8f0;border-radius:7px;background:#f8fafc;color:#334155;resize:none;min-width:0;"><?php echo esc_textarea( $agent_text ); ?></textarea>
+                    <button class="button aicom-copy-btn" data-target="<?php echo esc_attr( $agent_text ); ?>"
+                            style="white-space:nowrap;flex-shrink:0;"><?php esc_html_e( 'Copy', 'aicom' ); ?></button>
+                </div>
+
+                <div style="margin-top:24px;text-align:right;">
+                    <button id="aicom-key-modal-done" class="button button-primary"><?php esc_html_e( 'Done', 'aicom' ); ?></button>
+                </div>
+            </div>
+        </div>
+        <script>
+        (function() {
+            var overlay = document.getElementById('aicom-key-modal-overlay');
+            if (!overlay) return;
+            overlay.style.display = 'flex';
+
+            function closeModal() { overlay.style.display = 'none'; }
+
+            document.getElementById('aicom-key-modal-close').addEventListener('click', closeModal);
+            document.getElementById('aicom-key-modal-done').addEventListener('click', closeModal);
+            overlay.addEventListener('click', function(e) { if (e.target === overlay) closeModal(); });
+            document.addEventListener('keydown', function(e) { if (e.key === 'Escape') closeModal(); });
+        })();
+        </script>
+        <?php
+    }
+
     // ── POST Handler ──────────────────────────────────────────────────────
 
     public function handle_post(): void {
@@ -132,7 +219,8 @@ class AICOM_Admin {
                     sanitize_text_field( wp_unslash( $_POST['label'] ?? '' ) ),
                     $scopes,
                     ! empty( $_POST['dry_run_only'] ),
-                    sanitize_textarea_field( wp_unslash( $_POST['ip_allowlist'] ?? '' ) )
+                    sanitize_textarea_field( wp_unslash( $_POST['ip_allowlist'] ?? '' ) ),
+                    sanitize_text_field( wp_unslash( $_POST['expires_at'] ?? '' ) )
                 );
                 break;
 
@@ -151,6 +239,29 @@ class AICOM_Admin {
             case 'unsuspend_key':
                 $this->handle_unsuspend_key( absint( wp_unslash( $_POST['key_id'] ?? 0 ) ) );
                 break;
+
+            case 'edit_key':
+                $raw_scopes  = filter_input( INPUT_POST, 'scopes', FILTER_DEFAULT, FILTER_REQUIRE_ARRAY ) ?? [];
+                $scopes      = array_map( 'sanitize_text_field', wp_unslash( $raw_scopes ) );
+                $this->handle_edit_key(
+                    absint( wp_unslash( $_POST['key_id'] ?? 0 ) ),
+                    $scopes,
+                    ! empty( $_POST['dry_run_only'] ),
+                    sanitize_textarea_field( wp_unslash( $_POST['ip_allowlist'] ?? '' ) ),
+                    sanitize_text_field( wp_unslash( $_POST['expires_at'] ?? '' ) ),
+                    ! empty( $_POST['rotate_secret'] )
+                );
+                break;
+
+            case 'archive_key':
+                AICOM_Auth::archive_key( absint( wp_unslash( $_POST['key_id'] ?? 0 ) ) );
+                wp_safe_redirect( admin_url( 'admin.php?page=aicom-api-keys&archived=' . absint( wp_unslash( $_POST['key_id'] ?? 0 ) ) ) );
+                exit;
+
+            case 'unarchive_key':
+                AICOM_Auth::unarchive_key( absint( wp_unslash( $_POST['key_id'] ?? 0 ) ) );
+                wp_safe_redirect( admin_url( 'admin.php?page=aicom-api-keys&unarchived=' . absint( wp_unslash( $_POST['key_id'] ?? 0 ) ) ) );
+                exit;
 
             case 'delete_backup':
                 $this->handle_delete_backup( absint( wp_unslash( $_POST['backup_id'] ?? 0 ) ) );
@@ -185,7 +296,7 @@ class AICOM_Admin {
         exit;
     }
 
-    private function handle_create_key( string $label, array $scopes, bool $dry_run_only, string $ip_allowlist_raw ): void {
+    private function handle_create_key( string $label, array $scopes, bool $dry_run_only, string $ip_allowlist_raw, string $expires_raw = '' ): void {
         if ( ! $label ) {
             wp_safe_redirect( admin_url( 'admin.php?page=aicom-api-keys&error=missing_label' ) );
             exit;
@@ -199,7 +310,9 @@ class AICOM_Admin {
             $restrictions['ip_allowlist'] = array_filter( array_map( 'trim', explode( "\n", $ip_allowlist_raw ) ) );
         }
 
-        $result = AICOM_Auth::create_key( $label, $scopes, $restrictions );
+        $expires_at = $expires_raw ? gmdate( 'Y-m-d 23:59:59', strtotime( $expires_raw ) ) : null;
+
+        $result = AICOM_Auth::create_key( $label, $scopes, $restrictions, $expires_at );
 
         // Store the plain key in a short-lived transient for one-time display
         set_transient( 'aicom_new_key_' . $result['id'], $result['plain_key'], 60 );
@@ -232,6 +345,42 @@ class AICOM_Admin {
     private function handle_unsuspend_key( int $key_id ): void {
         AICOM_Auth::unsuspend_key( $key_id );
         wp_safe_redirect( admin_url( 'admin.php?page=aicom-api-keys&unsuspended=' . $key_id ) );
+        exit;
+    }
+
+    private function handle_edit_key( int $id, array $scopes, bool $dry_run_only, string $ip_raw, string $expires_raw, bool $rotate ): void {
+        if ( ! $id ) {
+            wp_safe_redirect( admin_url( 'admin.php?page=aicom-api-keys&error=invalid_key' ) );
+            exit;
+        }
+
+        $restrictions = [];
+        if ( $dry_run_only ) {
+            $restrictions['dry_run_only'] = true;
+        }
+        if ( $ip_raw ) {
+            $restrictions['ip_allowlist'] = array_filter( array_map( 'trim', explode( "\n", $ip_raw ) ) );
+        }
+        $expires_at = $expires_raw ? gmdate( 'Y-m-d 23:59:59', strtotime( $expires_raw ) ) : null;
+
+        $diff    = AICOM_Auth::update_key( $id, $scopes, $restrictions, $expires_at );
+        $rotated = false;
+
+        if ( $rotate ) {
+            $new_key = AICOM_Auth::rotate_key( $id );
+            if ( $new_key ) {
+                set_transient( 'aicom_new_key_' . $id, $new_key, 60 );
+                $rotated = true;
+            }
+        }
+
+        set_transient( 'aicom_edit_result_' . $id, wp_json_encode( [
+            'added'   => $diff['added'],
+            'removed' => $diff['removed'],
+            'rotated' => $rotated,
+        ] ), 30 );
+
+        wp_safe_redirect( admin_url( 'admin.php?page=aicom-api-keys&edited=' . $id . ( $rotated ? '&rotated=' . $id : '' ) ) );
         exit;
     }
 
@@ -305,6 +454,65 @@ class AICOM_Admin {
             'href'   => $manage_url,
             'meta'   => [ 'class' => 'aicom-tb-manage' ],
         ] );
+    }
+
+    public static function ajax_save_preset(): void {
+        if ( ! check_ajax_referer( self::NONCE_ACTION, 'nonce', false ) ) {
+            wp_send_json_error( 'bad_nonce', 403 );
+        }
+        if ( ! current_user_can( self::CAPABILITY ) ) {
+            wp_send_json_error( 'unauthorized', 403 );
+        }
+
+        $name = sanitize_text_field( wp_unslash( $_POST['name'] ?? '' ) );
+        if ( ! $name ) {
+            wp_send_json_error( 'missing_name', 400 );
+        }
+
+        $raw_scopes = filter_input( INPUT_POST, 'scopes', FILTER_DEFAULT, FILTER_REQUIRE_ARRAY ) ?? [];
+        $scopes     = array_values( array_map( 'sanitize_text_field', wp_unslash( $raw_scopes ) ) );
+        if ( empty( $scopes ) ) {
+            wp_send_json_error( 'no_scopes', 400 );
+        }
+
+        global $wpdb;
+        $wpdb->insert(
+            $wpdb->prefix . 'aicom_presets',
+            [
+                'name'                => $name,
+                'scopes_json'         => wp_json_encode( $scopes ),
+                'created_at'          => current_time( 'mysql' ),
+                'created_by_user_id'  => get_current_user_id(),
+            ]
+        );
+
+        wp_send_json_success( [
+            'id'     => (int) $wpdb->insert_id,
+            'name'   => $name,
+            'scopes' => $scopes,
+        ] );
+    }
+
+    public static function ajax_delete_preset(): void {
+        if ( ! check_ajax_referer( self::NONCE_ACTION, 'nonce', false ) ) {
+            wp_send_json_error( 'bad_nonce', 403 );
+        }
+        if ( ! current_user_can( self::CAPABILITY ) ) {
+            wp_send_json_error( 'unauthorized', 403 );
+        }
+
+        $id = absint( $_POST['preset_id'] ?? 0 );
+        if ( ! $id ) {
+            wp_send_json_error( 'invalid_id', 400 );
+        }
+
+        global $wpdb;
+        $deleted = $wpdb->delete( $wpdb->prefix . 'aicom_presets', [ 'id' => $id ] );
+        if ( ! $deleted ) {
+            wp_send_json_error( 'not_found', 404 );
+        }
+
+        wp_send_json_success( [ 'deleted' => $id ] );
     }
 
     public static function ajax_toolbar_toggle(): void {
