@@ -3,7 +3,7 @@
  * Plugin Name:       AICOM - AI Commander
  * Plugin URI:        https://wordpress.org/plugins/aicom/
  * Description:       Let AI agents control your site via MCP. API key auth, scope control, safety locks, audit logging and 87 tools for WP, WooCommerce, Elementor.
- * Version:           2.7.0
+ * Version:           2.9.0
  * Author:            dudaster
  * Author URI:        https://profiles.wordpress.org/dudaster/
  * License:           GPL-2.0-or-later
@@ -18,7 +18,7 @@
 defined( 'ABSPATH' ) || exit;
 
 // ── Constants ──────────────────────────────────────────────────────────────
-define( 'AICOM_VERSION', '2.7.0' );
+define( 'AICOM_VERSION', '2.9.0' );
 define( 'AICOM_DIR',     plugin_dir_path( __FILE__ ) );
 define( 'AICOM_URL',     plugin_dir_url( __FILE__ ) );
 
@@ -66,11 +66,15 @@ register_activation_hook( __FILE__, function (): void {
     if ( ! wp_next_scheduled( 'aicom_expire_keys' ) ) {
         wp_schedule_event( time(), 'hourly', 'aicom_expire_keys' );
     }
+    if ( ! wp_next_scheduled( 'aicom_cleanup_backups' ) ) {
+        wp_schedule_event( time(), 'daily', 'aicom_cleanup_backups' );
+    }
 } );
 
 // ── Deactivation Hook ──────────────────────────────────────────────────────
 register_deactivation_hook( __FILE__, function (): void {
     wp_clear_scheduled_hook( 'aicom_expire_keys' );
+    wp_clear_scheduled_hook( 'aicom_cleanup_backups' );
 } );
 
 // ── Auto-migrate on version mismatch (e.g. plugin update without deactivate/activate) ─
@@ -92,8 +96,14 @@ function aicom_boot(): void {
     if ( ! wp_next_scheduled( 'aicom_expire_keys' ) ) {
         wp_schedule_event( time(), 'hourly', 'aicom_expire_keys' );
     }
+    if ( ! wp_next_scheduled( 'aicom_cleanup_backups' ) ) {
+        wp_schedule_event( time(), 'daily', 'aicom_cleanup_backups' );
+    }
+    add_action( 'aicom_expire_keys',     function() { AICOM_Sessions::close_stale( 2 ); } );
+    add_action( 'aicom_cleanup_backups', [ 'AICOM_Admin', 'run_backup_cleanup' ] );
     // ── Register all module tools ──────────────────────────────────────────
     $modules = [
+        new AICOM_Module_Session(),
         new AICOM_Module_WP_Core(),
         new AICOM_Module_Menus(),
         new AICOM_Module_Media(),
@@ -133,6 +143,7 @@ function aicom_boot(): void {
     // ── Admin Bar (fires on both admin and frontend for logged-in admins) ──
     add_action( 'admin_bar_menu',               [ 'AICOM_Admin', 'register_admin_bar' ], 100 );
     add_action( 'wp_ajax_aicom_toolbar_toggle', [ 'AICOM_Admin', 'ajax_toolbar_toggle' ] );
+    add_action( 'wp_ajax_aicom_toolbar_lock',   [ 'AICOM_Admin', 'ajax_toolbar_lock' ] );
     add_action( 'wp_ajax_aicom_save_preset',    [ 'AICOM_Admin', 'ajax_save_preset' ] );
     add_action( 'wp_ajax_aicom_delete_preset',  [ 'AICOM_Admin', 'ajax_delete_preset' ] );
 

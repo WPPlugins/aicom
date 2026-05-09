@@ -602,6 +602,7 @@
     margin-bottom: 20px;
     gap: 0;
 }
+a.aicom-tab-btn { text-decoration: none; }
 .aicom-tab-btn {
     display: inline-flex;
     align-items: center;
@@ -888,6 +889,39 @@
 
 /* ── AICOM Admin Bar Toolbar ────────────────────────────────────────────── */
 #wpadminbar #wp-admin-bar-aicom-toolbar > .ab-item { padding: 0 10px; }
+#wpadminbar #wp-admin-bar-aicom-toolbar.aicom-tb-hardlocked > .ab-item {
+    background: rgba(220,38,38,.85) !important;
+    color: #fff !important;
+}
+#wpadminbar #wp-admin-bar-aicom-toolbar.aicom-tb-hardlocked > .ab-item .aicom-tb-count {
+    background: #fff;
+    color: #dc2626;
+}
+#wpadminbar #wp-admin-bar-aicom-toolbar.aicom-tb-softlocked > .ab-item {
+    background: rgba(217,119,6,.75) !important;
+    color: #fff !important;
+}
+#wpadminbar #wp-admin-bar-aicom-toolbar.aicom-tb-softlocked > .ab-item .aicom-tb-count {
+    background: #fff;
+    color: #d97706;
+}
+#wpadminbar .aicom-tb-lock-row > .ab-item {
+    display: flex !important;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 12px !important;
+    border-bottom: 1px solid rgba(255,255,255,.1);
+}
+#wpadminbar .aicom-tb-lock-btn {
+    font-size: 11px; padding: 3px 9px; border-radius: 3px; border: none;
+    cursor: pointer; font-weight: 600; line-height: 1.6;
+    background: rgba(255,255,255,.12); color: rgba(255,255,255,.7);
+    transition: background .15s;
+}
+#wpadminbar .aicom-tb-lock-btn:hover { background: rgba(255,255,255,.25); color: #fff; }
+#wpadminbar .aicom-tb-lock-btn.is-active { background: rgba(255,255,255,.28); color: #fff; font-weight: 700; }
+#wpadminbar .aicom-tb-lock-hard.is-active { background: rgba(220,38,38,.6) !important; color: #fff !important; }
+#wpadminbar .aicom-tb-lock-hard:not(.is-active):hover { background: rgba(220,38,38,.35) !important; color: #fca5a5 !important; }
 #wpadminbar .aicom-tb-key > .ab-item {
     display: flex !important;
     align-items: center;
@@ -911,3 +945,181 @@
     padding: 0 5px; border-radius: 9px; font-size: 11px; font-weight: 700;
     background: #6366f1; color: #fff; margin-left: 5px; vertical-align: middle; text-align: center;
 }
+
+/* ── Sessions: activity graph ───────────────────────────────────────── */
+.aicom-graph {
+    display: flex;
+    align-items: flex-end;
+    gap: 3px;
+    height: 80px;
+}
+.aicom-graph-bar {
+    flex: 1;
+    border-radius: 4px 4px 0 0;
+    cursor: pointer;
+    transition: filter .15s;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+}
+.aicom-graph-bar:hover {
+    filter: brightness(.82);
+}
+.aicom-graph-bar.is-active {
+    filter: brightness(.75);
+    outline: 2px solid var(--aicom-primary);
+    outline-offset: 1px;
+}
+.aicom-graph-bar.is-empty {
+    min-height: 3px;
+    background: var(--aicom-border);
+    cursor: default;
+    opacity: .45;
+    filter: none;
+}
+.aicom-graph-bar.is-empty:hover {
+    filter: none;
+}
+/* ── Graph segments (tool class colors) ──────────────────────────────── */
+.aicom-graph-seg            { width: 100%; flex-shrink: 0; }
+.seg-public                 { background: #3b82f6; }
+.seg-discovery              { background: #0284c7; }
+.seg-read                   { background: #16a34a; }
+.seg-write                  { background: #d97706; }
+.seg-destructive            { background: #dc2626; }
+.seg-admin_sensitive        { background: #9333ea; }
+/* ── Graph legend ─────────────────────────────────────────────────────── */
+.aicom-graph-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    margin-top: 10px;
+}
+.aicom-graph-legend-item {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.74em;
+    color: var(--aicom-text-sm);
+}
+.aicom-graph-legend-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    flex-shrink: 0;
+}
+.aicom-graph-dates {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.7em;
+    color: var(--aicom-text-xs);
+    padding: 4px 0 0;
+}
+
+/* ── Sessions: session cards ─────────────────────────────────────────── */
+.aicom-session {
+    border: 1px solid var(--aicom-border);
+    border-radius: var(--aicom-radius-sm);
+    margin-top: 8px;
+    overflow: hidden;
+}
+.aicom-session-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    cursor: pointer;
+    background: var(--aicom-surface);
+    user-select: none;
+    flex-wrap: wrap;
+}
+.aicom-session-name {
+    font-weight: 600;
+    font-size: 0.88em;
+    flex: 1;
+    min-width: 120px;
+}
+.aicom-session-meta {
+    font-size: 0.78em;
+    color: var(--aicom-text-sm);
+    white-space: nowrap;
+}
+.aicom-session-body {
+    display: none;
+    border-top: 1px solid var(--aicom-border-light);
+}
+.aicom-session.is-open .aicom-session-body {
+    display: block;
+}
+.aicom-session-toggle {
+    font-size: 0.72em;
+    color: var(--aicom-text-xs);
+    flex-shrink: 0;
+    transition: transform .15s;
+}
+.aicom-session.is-highlighted {
+    outline: 2px solid var(--aicom-primary);
+    outline-offset: -1px;
+    border-radius: var(--aicom-radius-sm);
+}
+.aicom-session.is-open .aicom-session-toggle {
+    transform: rotate(180deg);
+}
+.aicom-badge-active {
+    background: #dcfce7;
+    color: #15803d;
+    border: 1px solid #bbf7d0;
+    font-size: 0.68em;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+    flex-shrink: 0;
+}
+
+/* ── Backups dashboard stat grid ────────────────────────────────────────── */
+.aicom-stat-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+}
+@media (max-width: 780px) {
+    .aicom-stat-grid { grid-template-columns: 1fr 1fr; }
+}
+.aicom-stat-box {
+    padding: 18px 20px;
+    background: var(--aicom-bg);
+    border: 1px solid var(--aicom-border-light);
+    border-radius: var(--aicom-radius-sm);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.aicom-stat-box.is-ok {
+    background: #f0fdf4;
+    border-color: #bbf7d0;
+}
+.aicom-stat-box.is-warn {
+    background: #fffbeb;
+    border-color: #fde68a;
+}
+.aicom-stat-value {
+    font-size: 1.6em;
+    font-weight: 800;
+    letter-spacing: -0.5px;
+    line-height: 1.15;
+    color: var(--aicom-text);
+}
+.aicom-stat-box.is-ok .aicom-stat-value  { color: #15803d; }
+.aicom-stat-box.is-warn .aicom-stat-value { color: #92400e; }
+.aicom-stat-box .aicom-stat-label {
+    font-size: 0.75em;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    font-weight: 600;
+    color: var(--aicom-text-xs);
+    margin-top: 0;
+}
+.aicom-stat-box.is-ok .aicom-stat-label  { color: #15803d; }
+.aicom-stat-box.is-warn .aicom-stat-label { color: #92400e; }

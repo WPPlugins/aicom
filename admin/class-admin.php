@@ -267,6 +267,16 @@ class AICOM_Admin {
                 $this->handle_delete_backup( absint( wp_unslash( $_POST['backup_id'] ?? 0 ) ) );
                 break;
 
+            case 'restore_session':
+                $this->handle_restore_session( absint( wp_unslash( $_POST['session_id'] ?? 0 ) ) );
+                break;
+
+            case 'save_backup_settings':
+                update_option( 'aicom_backup_max_age_days', absint( wp_unslash( $_POST['max_age_days'] ?? 0 ) ) );
+                update_option( 'aicom_backup_max_size_mb',  absint( wp_unslash( $_POST['max_size_mb']  ?? 0 ) ) );
+                wp_safe_redirect( admin_url( 'admin.php?page=aicom-backups&settings_saved=1' ) );
+                exit;
+
             default:
                 wp_safe_redirect( admin_url( 'admin.php?page=' . self::MENU_SLUG . '&error=unknown_action' ) );
                 exit;
@@ -393,6 +403,130 @@ class AICOM_Admin {
         exit;
     }
 
+    private function handle_restore_session( int $session_id ): void {
+        if ( ! $session_id ) {
+            wp_safe_redirect( admin_url( 'admin.php?page=aicom-audit-logs&tab=sessions&restore_error=1' ) );
+            exit;
+        }
+        $restored = self::do_restore_session( $session_id );
+        wp_safe_redirect( admin_url( 'admin.php?page=aicom-audit-logs&tab=sessions&restored=' . $restored ) );
+        exit;
+    }
+
+    /**
+     * Core restore logic — replays all backups for a session in reverse order.
+     * Returns the number of objects restored.
+     * Public so tests can call it directly without going through the POST handler.
+     */
+    public static function do_restore_session( int $session_id ): int {
+        global $wpdb;
+
+        $backups = $wpdb->get_results(
+            $wpdb->prepare(
+                "SELECT * FROM {$wpdb->prefix}aicom_backups WHERE session_id = %d ORDER BY created_at DESC",
+                $session_id
+            ),
+            ARRAY_A
+        );
+
+        $restored = 0;
+
+        foreach ( $backups as $backup ) {
+            $payload = json_decode( $backup['payload_json'], true );
+            if ( ! $payload ) {
+                continue;
+            }
+
+            if ( $backup['target_type'] === 'post' && ! empty( $payload['post']['ID'] ) ) {
+                $post_data       = $payload['post'];
+                $original_id     = (int) $post_data['ID'];
+                unset( $post_data['post_modified'], $post_data['post_modified_gmt'] );
+
+                // Check at DB level — get_post() uses object cache which may be stale.
+                $exists = (bool) $wpdb->get_var( $wpdb->prepare(
+                    "SELECT 1 FROM {$wpdb->posts} WHERE ID = %d LIMIT 1", $original_id
+                ) );
+
+                if ( $exists ) {
+                    $post_data['ID'] = $original_id;
+                    wp_update_post( $post_data );
+                } else {
+                    // Re-insert with the original ID via import_id (wp_insert_post INSERT branch).
+                    unset( $post_data['ID'] );
+                    $post_data['import_id'] = $original_id;
+                    wp_insert_post( $post_data );
+                    $post_data['ID'] = $original_id; // restore for meta/terms below
+                }
+
+                foreach ( $payload['meta'] ?? [] as $key => $values ) {
+                    delete_post_meta( $original_id, $key );
+                    foreach ( (array) $values as $val ) {
+                        add_post_meta( $original_id, $key, maybe_unserialize( $val ) );
+                    }
+                }
+                foreach ( $payload['terms'] ?? [] as $tax => $term_ids ) {
+                    wp_set_post_terms( $original_id, $term_ids, $tax );
+                }
+                clean_post_cache( $original_id );
+                $restored++;
+
+            } elseif ( $backup['target_type'] === 'term' && ! empty( $payload['term']['term_id'] ) ) {
+                $t = $payload['term'];
+                wp_update_term( (int) $t['term_id'], $t['taxonomy'] ?? '', [
+                    'name'        => $t['name']        ?? '',
+                    'slug'        => $t['slug']        ?? '',
+                    'description' => $t['description'] ?? '',
+                    'parent'      => $t['parent']      ?? 0,
+                ] );
+
+                foreach ( $payload['meta'] ?? [] as $key => $values ) {
+                    delete_term_meta( (int) $t['term_id'], $key );
+                    foreach ( (array) $values as $val ) {
+                        add_term_meta( (int) $t['term_id'], $key, maybe_unserialize( $val ) );
+                    }
+                }
+                $restored++;
+            }
+        }
+
+        return $restored;
+    }
+
+    /**
+     * Delete old backups per configured age/size caps. Called by daily cron.
+     */
+    public static function run_backup_cleanup(): void {
+        global $wpdb;
+
+        $max_age = (int) get_option( 'aicom_backup_max_age_days', 0 );
+        $max_mb  = (int) get_option( 'aicom_backup_max_size_mb',  0 );
+
+        if ( $max_age > 0 ) {
+            $wpdb->query(
+                $wpdb->prepare(
+                    "DELETE FROM {$wpdb->prefix}aicom_backups WHERE created_at < DATE_SUB(%s, INTERVAL %d DAY)",
+                    current_time( 'mysql', true ),
+                    $max_age
+                )
+            );
+        }
+
+        if ( $max_mb > 0 ) {
+            $max_bytes = $max_mb * 1024 * 1024;
+            for ( $i = 0; $i < 10000; $i++ ) { // hard limit to avoid infinite loop
+                $total = (int) $wpdb->get_var( "SELECT SUM(LENGTH(payload_json)) FROM {$wpdb->prefix}aicom_backups" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+                if ( $total <= $max_bytes ) {
+                    break;
+                }
+                $oldest = (int) $wpdb->get_var( "SELECT id FROM {$wpdb->prefix}aicom_backups ORDER BY created_at ASC LIMIT 1" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+                if ( ! $oldest ) {
+                    break;
+                }
+                $wpdb->delete( $wpdb->prefix . 'aicom_backups', [ 'id' => $oldest ] );
+            }
+        }
+    }
+
     // ── Admin Bar ─────────────────────────────────────────────────────────
 
     public static function register_admin_bar( WP_Admin_Bar $bar ): void {
@@ -415,13 +549,36 @@ class AICOM_Admin {
             ? ' <span class="aicom-tb-count">' . $active_count . '</span>'
             : '';
 
+        $lock_status = AICOM_Lock_Manager::get_effective_lock();
+        $tb_class    = 'aicom-tb-parent';
+        if ( $lock_status === 'hard_locked' ) {
+            $tb_class .= ' aicom-tb-hardlocked';
+        } elseif ( $lock_status === 'soft_locked' ) {
+            $tb_class .= ' aicom-tb-softlocked';
+        }
+
         $bar->add_node( [
             'id'    => 'aicom-toolbar',
             'title' => '<span class="ab-icon dashicons dashicons-rest-api"></span>'
                      . '<span class="ab-label">AICOM Keys</span>'
                      . $count_html,
             'href'  => $manage_url,
-            'meta'  => [ 'class' => 'aicom-tb-parent' ],
+            'meta'  => [ 'class' => $tb_class ],
+        ] );
+
+        // ── Lock controls (first child) ────────────────────────────────────
+        $lock_nonce = wp_create_nonce( 'aicom_toolbar_lock' );
+        $bar->add_node( [
+            'id'     => 'aicom-toolbar-lock',
+            'parent' => 'aicom-toolbar',
+            'title'  => '<button class="aicom-tb-lock-btn' . ( $lock_status === 'unlocked' ? ' is-active' : '' ) . '"'
+                      . ' data-lock="unlock" data-nonce="' . esc_attr( $lock_nonce ) . '">Unlock</button>'
+                      . '<button class="aicom-tb-lock-btn' . ( $lock_status === 'soft_locked' ? ' is-active' : '' ) . '"'
+                      . ' data-lock="soft" data-nonce="' . esc_attr( $lock_nonce ) . '">Soft Lock</button>'
+                      . '<button class="aicom-tb-lock-btn aicom-tb-lock-hard' . ( $lock_status === 'hard_locked' ? ' is-active' : '' ) . '"'
+                      . ' data-lock="hard" data-nonce="' . esc_attr( $lock_nonce ) . '">Hard Lock</button>',
+            'href'   => false,
+            'meta'   => [ 'class' => 'aicom-tb-lock-row' ],
         ] );
 
         foreach ( $keys as $key ) {
@@ -553,6 +710,29 @@ class AICOM_Admin {
             'new_btn_label' => $new_btn_label,
             'new_btn_class' => $new_btn_class,
             'new_nonce'     => $new_nonce,
+        ] );
+    }
+
+    public static function ajax_toolbar_lock(): void {
+        if ( ! check_ajax_referer( 'aicom_toolbar_lock', 'nonce', false ) ) {
+            wp_send_json_error( 'bad_nonce', 403 );
+        }
+        if ( ! current_user_can( self::CAPABILITY ) ) {
+            wp_send_json_error( 'unauthorized', 403 );
+        }
+
+        $mode = sanitize_key( wp_unslash( $_POST['lock_mode'] ?? '' ) );
+        if ( ! in_array( $mode, [ 'unlock', 'soft', 'hard' ], true ) ) {
+            wp_send_json_error( 'invalid_mode', 400 );
+        }
+
+        AICOM_Lock_Manager::set_hard_lock( $mode === 'hard' );
+        AICOM_Lock_Manager::set_soft_lock( $mode === 'soft' );
+
+        $new_status = AICOM_Lock_Manager::get_effective_lock();
+        wp_send_json_success( [
+            'lock_status' => $new_status,
+            'new_nonce'   => wp_create_nonce( 'aicom_toolbar_lock' ),
         ] );
     }
 

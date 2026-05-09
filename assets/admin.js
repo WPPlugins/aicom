@@ -325,6 +325,20 @@
             });
         });
 
+        // ── Sessions: graph bar click → server-side filter by log date ────────
+        $(document).on('click', '.aicom-graph-bar', function () {
+            var $bar = $(this);
+            if ( $bar.hasClass('is-empty') ) { return; }
+            var url = $bar.data('url');
+            if ( url ) { window.location.href = url; }
+        });
+
+        // ── Sessions: expand/collapse session card ─────────────────────────
+        $(document).on('click', '.aicom-session-head', function (e) {
+            if ( $(e.target).closest('button, a, form').length ) { return; }
+            $(this).closest('.aicom-session').toggleClass('is-open');
+        });
+
     });
 
     // ── Admin bar: suspend / unsuspend (outside DOM-ready, works on toolbar) ──
@@ -379,5 +393,37 @@
             $btn.data('loading', false);
         });
     });
+
+    // ── Toolbar lock buttons ──────────────────────────────────────────────
+    $(document).on( 'click', '.aicom-tb-lock-btn', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        var $btn  = $(this);
+        var mode  = $btn.data('lock');
+        var nonce = $btn.data('nonce');
+        $.post( ajaxurl, { action: 'aicom_toolbar_lock', lock_mode: mode, nonce: nonce }, function (res) {
+            if ( ! res.success ) { return; }
+            var status = res.data.lock_status;
+            // Update active state on buttons.
+            var modeMap = { unlocked: 'unlock', soft_locked: 'soft', hard_locked: 'hard' };
+            $('.aicom-tb-lock-btn').each( function () {
+                $(this).toggleClass( 'is-active', $(this).data('lock') === modeMap[status] );
+                $(this).data( 'nonce', res.data.new_nonce );
+            });
+            // Update toolbar background class.
+            var $tb = $('#wp-admin-bar-aicom-toolbar');
+            $tb.removeClass('aicom-tb-hardlocked aicom-tb-softlocked');
+            if ( status === 'hard_locked' ) { $tb.addClass('aicom-tb-hardlocked'); }
+            if ( status === 'soft_locked' ) { $tb.addClass('aicom-tb-softlocked'); }
+        });
+    });
+
+    // Scroll to highlighted session (from backup snapshots link).
+    var $hl = $('.aicom-session.is-highlighted');
+    if ( $hl.length ) {
+        setTimeout( function() {
+            $hl[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 150 );
+    }
 
 }(jQuery));
