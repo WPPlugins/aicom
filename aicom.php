@@ -3,7 +3,7 @@
  * Plugin Name:       AICOM - AI Commander
  * Plugin URI:        https://wordpress.org/plugins/aicom/
  * Description:       Let AI agents control your site via MCP. API key auth, scope control, safety locks, audit logging and 87 tools for WP, WooCommerce, Elementor.
- * Version:           2.3.0
+ * Version:           2.4.0
  * Author:            dudaster
  * Author URI:        https://profiles.wordpress.org/dudaster/
  * License:           GPL-2.0-or-later
@@ -18,7 +18,7 @@
 defined( 'ABSPATH' ) || exit;
 
 // ── Constants ──────────────────────────────────────────────────────────────
-define( 'AICOM_VERSION', '2.3.0' );
+define( 'AICOM_VERSION', '2.4.0' );
 define( 'AICOM_DIR',     plugin_dir_path( __FILE__ ) );
 define( 'AICOM_URL',     plugin_dir_url( __FILE__ ) );
 
@@ -107,6 +107,22 @@ function aicom_boot(): void {
     if ( is_admin() ) {
         new AICOM_Admin();
     }
+
+    // ── Admin Bar (fires on both admin and frontend for logged-in admins) ──
+    add_action( 'admin_bar_menu',               [ 'AICOM_Admin', 'register_admin_bar' ], 100 );
+    add_action( 'wp_ajax_aicom_toolbar_toggle', [ 'AICOM_Admin', 'ajax_toolbar_toggle' ] );
+
+    // Enqueue toolbar JS/CSS on frontend too (admin_enqueue_scripts only fires in /wp-admin)
+    add_action( 'wp_enqueue_scripts', function (): void {
+        if ( ! is_admin_bar_showing() || ! current_user_can( 'manage_options' ) ) {
+            return;
+        }
+        wp_enqueue_style( 'aicom-admin', AICOM_URL . 'assets/admin.css', [], AICOM_VERSION );
+        wp_enqueue_script( 'aicom-admin', AICOM_URL . 'assets/admin.js', [ 'jquery' ], AICOM_VERSION, true );
+        wp_localize_script( 'aicom-admin', 'AICOM_MCP', [
+            'ajaxUrl' => admin_url( 'admin-ajax.php' ),
+        ] );
+    } );
 
     // ── REST Endpoint ──────────────────────────────────────────────────────
     add_action( 'rest_api_init', function (): void {
