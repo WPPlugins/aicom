@@ -13,10 +13,10 @@ class AICOM_Module_Session extends AICOM_Module_Base {
         $this->register( 'session.open', [
             'class'           => 'write',
             'required_scopes' => [],
-            'description'     => 'Open a named session before making changes. Required before any write, destructive, or admin_sensitive operation. Describe what you plan to do in the name.',
+            'description'     => 'Open a named session before making any changes. REQUIRED before any write, destructive, or admin_sensitive tool. Always provide both name and description — name is a short label (e.g. "Update homepage hero"), description explains what you plan to do and why (e.g. "Rewriting hero headline to match new brand guidelines"). Call session.close() when done.',
             'input_schema'    => [
-                'name'        => [ 'type' => 'string', 'required' => true,  'description' => 'Short description of what you plan to do, e.g. "Update homepage hero section".' ],
-                'description' => [ 'type' => 'string', 'required' => false, 'description' => 'Optional longer description of the planned changes.' ],
+                'name'        => [ 'type' => 'string', 'required' => true,  'description' => 'Short label for the session, e.g. "Update homepage hero section". Be specific — this appears in the admin audit log.' ],
+                'description' => [ 'type' => 'string', 'required' => false, 'description' => 'Explain what you plan to do and why, e.g. "Rewriting the hero headline and subtext to match the new brand guidelines approved by the client." Strongly recommended.' ],
             ],
             'handler'         => [ $this, 'handle_open' ],
         ] );

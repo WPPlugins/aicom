@@ -280,8 +280,12 @@ $base_url = admin_url( 'admin.php?page=aicom-audit-logs' );
                     <?php endif; ?>
                     <span class="aicom-session-toggle" style="font-size:0.75em;color:var(--aicom-text-xs);flex-shrink:0">&#9660;</span>
                 </div>
-                <?php if ( ! empty( $session_logs ) ) : ?>
+                <?php if ( ! empty( $s['description'] ) || ! empty( $session_logs ) ) : ?>
                 <div class="aicom-session-body">
+                    <?php if ( ! empty( $s['description'] ) ) : ?>
+                    <p class="aicom-session-desc"><?php echo esc_html( $s['description'] ); ?></p>
+                    <?php endif; ?>
+                    <?php if ( ! empty( $session_logs ) ) : ?>
                     <table class="aicom-keys-table" style="margin:0">
                         <thead>
                             <tr>
@@ -315,6 +319,7 @@ $base_url = admin_url( 'admin.php?page=aicom-audit-logs' );
                         <?php endforeach; ?>
                         </tbody>
                     </table>
+                    <?php endif; ?>
                 </div>
                 <?php endif; ?>
             </div>
