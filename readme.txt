@@ -3,7 +3,7 @@ Contributors: dudaster
 Tags: mcp, ai, automation, rest-api, ai-agent, claude, claude-code, openclaw, celine, goose
 Requires at least: 6.0
 Tested up to: 6.9
-Stable tag: 2.9.2
+Stable tag: 3.1.0
 Requires PHP: 7.4
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -159,6 +159,15 @@ Yes. Each API key has an optional IP allowlist. If set, requests from any other 
 5. **Modules** — Overview cards for all 7 modules (WordPress Core, Media, Users, Backup, WooCommerce, Elementor, Polylang) with active/inactive status and tool count, followed by the complete list of all 87 registered tools with their class, required scopes, and flags.
 
 == Changelog ==
+
+= 3.1.0 =
+* New: Working Hours Schedule — automatically apply Soft or Hard Lock outside configured working hours and days.
+* The manual lock always takes precedence; the schedule only adds additional restrictions.
+
+= 3.0.0 =
+* New: Resource Boundaries UI — configure post type, taxonomy, meta key, WP option, file path, and language restrictions per API key directly from the edit/create form.
+* New: Preset Rename — rename any custom preset in-place via a prompt dialog.
+* New: Preset Duplicate — clone any custom preset; the copy appears instantly in the preset grid.
 
 = 2.9.2 =
 * Fix: Toolbar lock buttons (Unlock / Soft Lock / Hard Lock) now work on frontend pages, not only in wp-admin.

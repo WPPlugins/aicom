@@ -37,6 +37,32 @@ if ( $lock_state['effective_lock'] === 'hard_locked' ) {
         </div>
         <div class="aicom-card-body">
             <p style="margin:0;color:var(--aicom-text-sm);font-size:0.88em"><?php echo wp_kses( $lock_desc, [ 'code' => [], 'strong' => [], 'em' => [] ] ); ?></p>
+            <?php
+            $sched = AICOM_Lock_Manager::get_schedule();
+            if ( ! empty( $sched['enabled'] ) ) :
+                $sched_lock     = AICOM_Lock_Manager::get_schedule_lock();
+                $override_until = $lock_state['schedule_override_until'] ?? 0;
+                $is_override    = $override_until > time();
+                $in_hours       = $sched_lock === 'unlocked';
+            ?>
+            <p style="margin:8px 0 0;font-size:0.82em;color:var(--aicom-text-sm)">
+                <?php if ( $is_override ) : ?>
+                    &#128275; <?php printf(
+                        esc_html__( 'Schedule: overridden until %s (next working period).', 'aicom' ),
+                        esc_html( wp_date( 'D H:i', $override_until ) )
+                    ); ?>
+                <?php elseif ( $in_hours ) : ?>
+                    &#128336; <?php esc_html_e( 'Schedule: within working hours — no additional lock.', 'aicom' ); ?>
+                <?php else : ?>
+                    &#128274; <?php printf(
+                        esc_html__( 'Schedule: outside working hours — %s enforced.', 'aicom' ),
+                        $sched_lock === 'hard_locked'
+                            ? esc_html__( 'Hard Lock', 'aicom' )
+                            : esc_html__( 'Soft Lock', 'aicom' )
+                    ); ?>
+                <?php endif; ?>
+            </p>
+            <?php endif; ?>
         </div>
     </div>
 
@@ -96,6 +122,109 @@ if ( $lock_state['effective_lock'] === 'hard_locked' ) {
 
                 <div class="aicom-form-footer">
                     <?php submit_button( __( 'Apply Lock Settings', 'aicom' ), 'primary', 'submit', false ); ?>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Working Hours Schedule -->
+    <?php
+    $sched        = AICOM_Lock_Manager::get_schedule();
+    $s_enabled    = ! empty( $sched['enabled'] );
+    $s_days       = array_map( 'intval', $sched['days'] ?? [ 1, 2, 3, 4, 5 ] );
+    $s_start      = $sched['start']     ?? '09:00';
+    $s_end        = $sched['end']       ?? '18:00';
+    $s_lock_type  = $sched['lock_type'] ?? 'soft_locked';
+    $day_labels   = [ 0 => 'Sun', 1 => 'Mon', 2 => 'Tue', 3 => 'Wed', 4 => 'Thu', 5 => 'Fri', 6 => 'Sat' ];
+    ?>
+
+    <?php if ( isset( $_GET['schedule_saved'] ) ) : ?>
+    <div class="notice notice-success is-dismissible"><p><?php esc_html_e( 'Schedule saved.', 'aicom' ); ?></p></div>
+    <?php endif; ?>
+
+    <div class="aicom-card">
+        <div class="aicom-card-head">
+            <h2 class="aicom-card-title"><?php esc_html_e( 'Working Hours Schedule', 'aicom' ); ?></h2>
+            <span class="aicom-badge <?php echo $s_enabled ? 'aicom-badge-success' : 'aicom-badge-neutral'; ?>">
+                <?php echo $s_enabled ? esc_html__( 'Enabled', 'aicom' ) : esc_html__( 'Disabled', 'aicom' ); ?>
+            </span>
+        </div>
+        <div class="aicom-card-body">
+            <p style="margin:0 0 16px;color:var(--aicom-text-sm);font-size:0.88em">
+                <?php esc_html_e( 'Outside working hours, all MCP requests are automatically locked at the configured level. Manual locks always take precedence.', 'aicom' ); ?>
+            </p>
+            <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+                <input type="hidden" name="action"       value="aicom_save" />
+                <input type="hidden" name="aicom_action" value="save_schedule" />
+                <?php wp_nonce_field( AICOM_Admin::NONCE_ACTION ); ?>
+
+                <div class="aicom-form">
+
+                    <div class="aicom-field-row">
+                        <label class="aicom-field-label"><?php esc_html_e( 'Enable Schedule', 'aicom' ); ?></label>
+                        <div class="aicom-field-control">
+                            <label class="aicom-toggle-label">
+                                <input type="checkbox" name="schedule_enabled" value="1" <?php checked( $s_enabled ); ?> />
+                                <?php esc_html_e( 'Lock site outside working hours', 'aicom' ); ?>
+                            </label>
+                        </div>
+                    </div>
+
+                    <div class="aicom-field-row">
+                        <label class="aicom-field-label"><?php esc_html_e( 'Working Days', 'aicom' ); ?></label>
+                        <div class="aicom-field-control">
+                            <div style="display:flex;gap:6px;flex-wrap:wrap">
+                            <?php foreach ( $day_labels as $d_num => $d_label ) : ?>
+                                <label style="display:flex;flex-direction:column;align-items:center;gap:3px;cursor:pointer">
+                                    <span style="font-size:0.72em;font-weight:600;color:var(--aicom-text-xs)"><?php echo esc_html( $d_label ); ?></span>
+                                    <input type="checkbox" name="schedule_days[]" value="<?php echo (int) $d_num; ?>"
+                                           <?php checked( in_array( $d_num, $s_days, true ) ); ?>
+                                           style="width:18px;height:18px;cursor:pointer" />
+                                </label>
+                            <?php endforeach; ?>
+                            </div>
+                            <p class="aicom-field-desc"><?php esc_html_e( 'Checked days are treated as working days.', 'aicom' ); ?></p>
+                        </div>
+                    </div>
+
+                    <div class="aicom-field-row">
+                        <label class="aicom-field-label"><?php esc_html_e( 'Working Hours', 'aicom' ); ?></label>
+                        <div class="aicom-field-control">
+                            <div style="display:flex;align-items:center;gap:10px">
+                                <input type="time" name="schedule_start" value="<?php echo esc_attr( $s_start ); ?>"
+                                       style="font-size:0.88em;padding:5px 8px;border:1px solid var(--aicom-border);border-radius:4px" />
+                                <span style="color:var(--aicom-text-xs);font-size:0.85em"><?php esc_html_e( 'to', 'aicom' ); ?></span>
+                                <input type="time" name="schedule_end" value="<?php echo esc_attr( $s_end ); ?>"
+                                       style="font-size:0.88em;padding:5px 8px;border:1px solid var(--aicom-border);border-radius:4px" />
+                            </div>
+                            <p class="aicom-field-desc">
+                                <?php printf(
+                                    esc_html__( 'Site timezone: %s', 'aicom' ),
+                                    esc_html( wp_timezone_string() )
+                                ); ?>
+                            </p>
+                        </div>
+                    </div>
+
+                    <div class="aicom-field-row">
+                        <label class="aicom-field-label"><?php esc_html_e( 'Outside Hours Lock', 'aicom' ); ?></label>
+                        <div class="aicom-field-control">
+                            <label class="aicom-toggle-label" style="margin-bottom:8px">
+                                <input type="radio" name="schedule_lock_type" value="soft_locked"
+                                       <?php checked( $s_lock_type, 'soft_locked' ); ?> />
+                                <?php esc_html_e( 'Soft Lock — read-only mode (discovery & read tools still work)', 'aicom' ); ?>
+                            </label>
+                            <label class="aicom-toggle-label">
+                                <input type="radio" name="schedule_lock_type" value="hard_locked"
+                                       <?php checked( $s_lock_type, 'hard_locked' ); ?> />
+                                <?php esc_html_e( 'Hard Lock — full block (only public tools work)', 'aicom' ); ?>
+                            </label>
+                        </div>
+                    </div>
+
+                </div>
+                <div class="aicom-form-footer">
+                    <?php submit_button( __( 'Save Schedule', 'aicom' ), 'primary', 'submit', false ); ?>
                 </div>
             </form>
         </div>

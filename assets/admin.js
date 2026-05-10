@@ -300,6 +300,55 @@
             if ( e.key === 'Escape' ) { $saveCancel.trigger('click'); }
         });
 
+        // ── Rename custom preset ───────────────────────────────────────────
+        $(document).on('click', '.aicom-preset-rename', function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            var $span    = $(this);
+            var presetId = $span.data('preset-id');
+            var $card    = $span.closest('.aicom-preset-card');
+            var cur      = $card.find('.aicom-preset-name').text();
+            var name     = prompt( 'Rename preset:', cur );
+            if ( !name || name === cur ) { return; }
+            $.post( ajaxUrl, {
+                action: 'aicom_rename_preset',
+                nonce:  nonce,
+                id:     presetId,
+                name:   name
+            }, function (r) {
+                if ( r.success ) { $card.find('.aicom-preset-name').text( r.data.name ); }
+            });
+        });
+
+        // ── Duplicate custom preset ────────────────────────────────────────
+        $(document).on('click', '.aicom-preset-duplicate', function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            var presetId = $(this).data('preset-id');
+            $.post( ajaxUrl, {
+                action: 'aicom_duplicate_preset',
+                nonce:  nonce,
+                id:     presetId
+            }, function (r) {
+                if ( !r.success ) { return; }
+                var d    = r.data;
+                var $new = $('<button type="button"></button>')
+                    .addClass('aicom-preset-card aicom-preset-user')
+                    .attr('data-preset', 'user-' + d.id)
+                    .attr('data-scopes', JSON.stringify(d.scopes))
+                    .attr('data-preset-id', d.id)
+                    .html(
+                        '<span class="aicom-preset-name">' + $('<span>').text(d.name).html() + '</span>' +
+                        '<span class="aicom-preset-count">' + d.count + ' scopes</span>' +
+                        '<span class="aicom-preset-user-badge">Custom</span>' +
+                        '<span class="aicom-preset-rename" data-preset-id="' + d.id + '" title="Rename preset" role="button" tabindex="0">&#9999;</span>' +
+                        '<span class="aicom-preset-duplicate" data-preset-id="' + d.id + '" title="Duplicate preset" role="button" tabindex="0">&#10064;</span>' +
+                        '<span class="aicom-preset-delete" data-preset-id="' + d.id + '" title="Delete preset" role="button" tabindex="0">&#10005;</span>'
+                    );
+                $('.aicom-preset-custom').before($new);
+            });
+        });
+
         // ── Delete custom preset ────────────────────────────────────────────
         $(document).on('click', '.aicom-preset-delete', function (e) {
             e.preventDefault();
@@ -392,6 +441,31 @@
             }
             $btn.data('loading', false);
         });
+    });
+
+    // ── Resource Restrictions collapsible ────────────────────────────────
+    $(document).on('click', '.aicom-res-header', function () {
+        $(this).closest('.aicom-res-section').toggleClass('is-open');
+    });
+
+    function aicomResUpdateField( $textarea ) {
+        var $field      = $textarea.closest('.aicom-res-field');
+        var $status     = $field.find('.aicom-res-status');
+        var isFilePaths = $textarea.attr('name') === 'res_file_paths';
+        var hasVal      = $textarea.val().trim() !== '';
+        $field.toggleClass('has-value', hasVal).toggleClass('is-warn-empty', !hasVal && isFilePaths);
+        if ( hasVal ) {
+            $status.removeClass('is-unset is-blocked').addClass('is-set')
+                   .text( isFilePaths ? 'Paths set' : 'Active' );
+        } else if ( isFilePaths ) {
+            $status.removeClass('is-set is-unset').addClass('is-blocked').text('All blocked');
+        } else {
+            $status.removeClass('is-set is-blocked').addClass('is-unset').text('Inactive');
+        }
+    }
+
+    $(document).on('input', '.aicom-res-field textarea', function () {
+        aicomResUpdateField( $(this) );
     });
 
     // ── Toolbar lock buttons ──────────────────────────────────────────────

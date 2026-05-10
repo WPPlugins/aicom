@@ -277,6 +277,10 @@ class AICOM_Admin {
                 wp_safe_redirect( admin_url( 'admin.php?page=aicom-backups&settings_saved=1' ) );
                 exit;
 
+            case 'save_schedule':
+                $this->handle_save_schedule();
+                break;
+
             default:
                 wp_safe_redirect( admin_url( 'admin.php?page=' . self::MENU_SLUG . '&error=unknown_action' ) );
                 exit;
@@ -306,6 +310,57 @@ class AICOM_Admin {
         exit;
     }
 
+    private function handle_save_schedule(): void {
+        $enabled   = ! empty( $_POST['schedule_enabled'] );
+        $raw_days  = filter_input( INPUT_POST, 'schedule_days', FILTER_DEFAULT, FILTER_REQUIRE_ARRAY ) ?? [];
+        $days      = array_values( array_map( 'intval', (array) $raw_days ) );
+        $start     = sanitize_text_field( wp_unslash( $_POST['schedule_start'] ?? '09:00' ) );
+        $end       = sanitize_text_field( wp_unslash( $_POST['schedule_end']   ?? '18:00' ) );
+        $lock_type = in_array( wp_unslash( $_POST['schedule_lock_type'] ?? '' ), [ 'soft_locked', 'hard_locked' ], true )
+            ? sanitize_key( wp_unslash( $_POST['schedule_lock_type'] ) )
+            : 'soft_locked';
+
+        if ( ! preg_match( '/^\d{2}:\d{2}$/', $start ) ) { $start = '09:00'; }
+        if ( ! preg_match( '/^\d{2}:\d{2}$/', $end ) )   { $end   = '18:00'; }
+
+        AICOM_Lock_Manager::set_schedule( [
+            'enabled'   => $enabled,
+            'days'      => $days,
+            'start'     => $start,
+            'end'       => $end,
+            'lock_type' => $lock_type,
+        ] );
+
+        wp_safe_redirect( admin_url( 'admin.php?page=aicom-safety&schedule_saved=1' ) );
+        exit;
+    }
+
+    private function parse_lines( string $raw ): array {
+        return array_values( array_filter( array_map( 'trim', preg_split( '/[\r\n]+/', $raw ) ) ) );
+    }
+
+    private function apply_resource_restrictions( array &$restrictions ): void {
+        $fields = [
+            'res_post_types' => 'post_types',
+            'res_taxonomies' => 'taxonomies',
+            'res_meta_keys'  => 'meta_keys',
+            'res_options'    => 'options',
+            'res_file_paths' => 'file_paths',
+        ];
+        foreach ( $fields as $post_key => $restriction_key ) {
+            $raw = sanitize_textarea_field( wp_unslash( $_POST[ $post_key ] ?? '' ) );
+            if ( $raw !== '' ) {
+                $restrictions[ $restriction_key ] = $this->parse_lines( $raw );
+            }
+        }
+        if ( AICOM_Module_Detector::is_polylang_active() ) {
+            $raw = sanitize_textarea_field( wp_unslash( $_POST['res_languages'] ?? '' ) );
+            if ( $raw !== '' ) {
+                $restrictions['languages'] = $this->parse_lines( $raw );
+            }
+        }
+    }
+
     private function handle_create_key( string $label, array $scopes, bool $dry_run_only, string $ip_allowlist_raw, string $expires_raw = '' ): void {
         if ( ! $label ) {
             wp_safe_redirect( admin_url( 'admin.php?page=aicom-api-keys&error=missing_label' ) );
@@ -319,6 +374,7 @@ class AICOM_Admin {
         if ( $ip_allowlist_raw ) {
             $restrictions['ip_allowlist'] = array_filter( array_map( 'trim', explode( "\n", $ip_allowlist_raw ) ) );
         }
+        $this->apply_resource_restrictions( $restrictions );
 
         $expires_at = $expires_raw ? gmdate( 'Y-m-d 23:59:59', strtotime( $expires_raw ) ) : null;
 
@@ -371,6 +427,7 @@ class AICOM_Admin {
         if ( $ip_raw ) {
             $restrictions['ip_allowlist'] = array_filter( array_map( 'trim', explode( "\n", $ip_raw ) ) );
         }
+        $this->apply_resource_restrictions( $restrictions );
         $expires_at = $expires_raw ? gmdate( 'Y-m-d 23:59:59', strtotime( $expires_raw ) ) : null;
 
         $diff    = AICOM_Auth::update_key( $id, $scopes, $restrictions, $expires_at );
@@ -672,6 +729,69 @@ class AICOM_Admin {
         wp_send_json_success( [ 'deleted' => $id ] );
     }
 
+    public static function ajax_rename_preset(): void {
+        if ( ! check_ajax_referer( self::NONCE_ACTION, 'nonce', false ) ) {
+            wp_send_json_error( 'bad_nonce', 403 );
+        }
+        if ( ! current_user_can( self::CAPABILITY ) ) {
+            wp_send_json_error( 'unauthorized', 403 );
+        }
+
+        $id   = absint( wp_unslash( $_POST['id'] ?? 0 ) );
+        $name = sanitize_text_field( wp_unslash( $_POST['name'] ?? '' ) );
+        if ( ! $id || ! $name ) {
+            wp_send_json_error( 'invalid_data', 400 );
+        }
+
+        global $wpdb;
+        $updated = $wpdb->update( $wpdb->prefix . 'aicom_presets', [ 'name' => $name ], [ 'id' => $id ] );
+        if ( $updated === false ) {
+            wp_send_json_error( 'db_error', 500 );
+        }
+
+        wp_send_json_success( [ 'id' => $id, 'name' => $name ] );
+    }
+
+    public static function ajax_duplicate_preset(): void {
+        if ( ! check_ajax_referer( self::NONCE_ACTION, 'nonce', false ) ) {
+            wp_send_json_error( 'bad_nonce', 403 );
+        }
+        if ( ! current_user_can( self::CAPABILITY ) ) {
+            wp_send_json_error( 'unauthorized', 403 );
+        }
+
+        $id = absint( wp_unslash( $_POST['id'] ?? 0 ) );
+        if ( ! $id ) {
+            wp_send_json_error( 'invalid_id', 400 );
+        }
+
+        global $wpdb;
+        $row = $wpdb->get_row(
+            $wpdb->prepare( "SELECT * FROM {$wpdb->prefix}aicom_presets WHERE id = %d", $id ),
+            ARRAY_A
+        );
+        if ( ! $row ) {
+            wp_send_json_error( 'not_found', 404 );
+        }
+
+        $new_name = 'Copy of ' . $row['name'];
+        $wpdb->insert( $wpdb->prefix . 'aicom_presets', [
+            'name'               => $new_name,
+            'scopes_json'        => $row['scopes_json'],
+            'created_at'         => current_time( 'mysql', true ),
+            'created_by_user_id' => get_current_user_id(),
+        ] );
+        $new_id = (int) $wpdb->insert_id;
+        $scopes = json_decode( $row['scopes_json'], true ) ?: [];
+
+        wp_send_json_success( [
+            'id'     => $new_id,
+            'name'   => $new_name,
+            'scopes' => $scopes,
+            'count'  => count( $scopes ),
+        ] );
+    }
+
     public static function ajax_toolbar_toggle(): void {
         $key_id = absint( $_POST['key_id'] ?? 0 );
         $action = sanitize_key( wp_unslash( $_POST['aicom_action'] ?? '' ) );
@@ -728,6 +848,19 @@ class AICOM_Admin {
 
         AICOM_Lock_Manager::set_hard_lock( $mode === 'hard' );
         AICOM_Lock_Manager::set_soft_lock( $mode === 'soft' );
+
+        if ( $mode === 'unlock' ) {
+            // If schedule would lock us, override it until the next working period
+            $next = AICOM_Lock_Manager::get_schedule_next_start();
+            if ( $next > 0 ) {
+                AICOM_Lock_Manager::set_schedule_override_until( $next );
+            } else {
+                AICOM_Lock_Manager::clear_schedule_override();
+            }
+        } else {
+            // Manual lock applied — clear any schedule override
+            AICOM_Lock_Manager::clear_schedule_override();
+        }
 
         $new_status = AICOM_Lock_Manager::get_effective_lock();
         wp_send_json_success( [

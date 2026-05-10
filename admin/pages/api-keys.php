@@ -136,6 +136,12 @@ $keys = $wpdb->get_results(
     $edit_expires      = $edit_key['expires_at'] ? gmdate( 'Y-m-d', strtotime( $edit_key['expires_at'] ) ) : '';
     $edit_ip           = implode( "\n", $edit_restrictions['ip_allowlist'] ?? [] );
     $edit_dry_run      = ! empty( $edit_restrictions['dry_run_only'] );
+    $edit_post_types   = implode( "\n", $edit_restrictions['post_types'] ?? [] );
+    $edit_taxonomies   = implode( "\n", $edit_restrictions['taxonomies'] ?? [] );
+    $edit_meta_keys    = implode( "\n", $edit_restrictions['meta_keys']  ?? [] );
+    $edit_res_options  = implode( "\n", $edit_restrictions['options']    ?? [] );
+    $edit_file_paths   = implode( "\n", $edit_restrictions['file_paths'] ?? [] );
+    $edit_languages    = implode( "\n", $edit_restrictions['languages']  ?? [] );
     ?>
     <div class="aicom-card">
         <div class="aicom-card-head">
@@ -216,6 +222,76 @@ $keys = $wpdb->get_results(
                             <textarea name="ip_allowlist" id="aicom-edit-ip" rows="3"
                                       style="width:100%;max-width:420px;font-family:monospace;font-size:0.85em"
                                       placeholder="<?php esc_attr_e( 'One IP or CIDR per line. Leave empty to allow all.', 'aicom' ); ?>"><?php echo esc_textarea( $edit_ip ); ?></textarea>
+                        </div>
+                    </div>
+
+                    <!-- Resource Restrictions -->
+                    <?php
+                    $res_active = count( array_filter( [ $edit_post_types, $edit_taxonomies, $edit_meta_keys, $edit_res_options, $edit_file_paths, $edit_languages ] ) );
+                    ?>
+                    <div class="aicom-res-section <?php echo $res_active ? 'is-open' : ''; ?>">
+                        <div class="aicom-res-header">
+                            <span class="aicom-res-icon">&#128274;</span>
+                            <span class="aicom-res-title"><?php esc_html_e( 'Resource Restrictions', 'aicom' ); ?></span>
+                            <?php if ( $res_active ) : ?>
+                                <span class="aicom-res-badge"><?php echo (int) $res_active; ?> active</span>
+                            <?php endif; ?>
+                            <span class="aicom-res-chevron">&#9654;</span>
+                        </div>
+                        <div class="aicom-res-body">
+                            <p class="aicom-res-intro"><?php esc_html_e( 'Limit which WordPress resources this key can access. Restrictions are enforced per-call — leave a field empty to allow all values of that type.', 'aicom' ); ?></p>
+                            <div class="aicom-res-grid">
+                                <div class="aicom-res-field <?php echo $edit_post_types ? 'has-value' : ''; ?>">
+                                    <label class="aicom-res-label">
+                                        <?php esc_html_e( 'Post Types', 'aicom' ); ?>
+                                        <span class="aicom-res-status <?php echo $edit_post_types ? 'is-set' : 'is-unset'; ?>"><?php echo $edit_post_types ? esc_html__( 'Active', 'aicom' ) : esc_html__( 'Inactive', 'aicom' ); ?></span>
+                                    </label>
+                                    <textarea name="res_post_types" rows="3" placeholder="post&#10;page&#10;product"><?php echo esc_textarea( $edit_post_types ); ?></textarea>
+                                    <p class="aicom-res-hint"><?php esc_html_e( 'One per line · empty = allow all', 'aicom' ); ?></p>
+                                </div>
+                                <div class="aicom-res-field <?php echo $edit_taxonomies ? 'has-value' : ''; ?>">
+                                    <label class="aicom-res-label">
+                                        <?php esc_html_e( 'Taxonomies', 'aicom' ); ?>
+                                        <span class="aicom-res-status <?php echo $edit_taxonomies ? 'is-set' : 'is-unset'; ?>"><?php echo $edit_taxonomies ? esc_html__( 'Active', 'aicom' ) : esc_html__( 'Inactive', 'aicom' ); ?></span>
+                                    </label>
+                                    <textarea name="res_taxonomies" rows="3" placeholder="category&#10;post_tag"><?php echo esc_textarea( $edit_taxonomies ); ?></textarea>
+                                    <p class="aicom-res-hint"><?php esc_html_e( 'One per line · empty = allow all', 'aicom' ); ?></p>
+                                </div>
+                                <div class="aicom-res-field <?php echo $edit_meta_keys ? 'has-value' : ''; ?>">
+                                    <label class="aicom-res-label">
+                                        <?php esc_html_e( 'Meta Keys', 'aicom' ); ?>
+                                        <span class="aicom-res-status <?php echo $edit_meta_keys ? 'is-set' : 'is-unset'; ?>"><?php echo $edit_meta_keys ? esc_html__( 'Active', 'aicom' ) : esc_html__( 'Inactive', 'aicom' ); ?></span>
+                                    </label>
+                                    <textarea name="res_meta_keys" rows="3" placeholder="_price&#10;custom_field"><?php echo esc_textarea( $edit_meta_keys ); ?></textarea>
+                                    <p class="aicom-res-hint"><?php esc_html_e( 'One per line · empty = allow all', 'aicom' ); ?></p>
+                                </div>
+                                <div class="aicom-res-field <?php echo $edit_res_options ? 'has-value' : ''; ?>">
+                                    <label class="aicom-res-label">
+                                        <?php esc_html_e( 'WP Options', 'aicom' ); ?>
+                                        <span class="aicom-res-status <?php echo $edit_res_options ? 'is-set' : 'is-unset'; ?>"><?php echo $edit_res_options ? esc_html__( 'Active', 'aicom' ) : esc_html__( 'Inactive', 'aicom' ); ?></span>
+                                    </label>
+                                    <textarea name="res_options" rows="3" placeholder="blogname&#10;siteurl"><?php echo esc_textarea( $edit_res_options ); ?></textarea>
+                                    <p class="aicom-res-hint"><?php esc_html_e( 'One per line · empty = allow all', 'aicom' ); ?></p>
+                                </div>
+                                <div class="aicom-res-field is-full <?php echo $edit_file_paths ? 'has-value' : 'is-warn-empty'; ?>">
+                                    <label class="aicom-res-label">
+                                        <?php esc_html_e( 'File Paths', 'aicom' ); ?>
+                                        <span class="aicom-res-status <?php echo $edit_file_paths ? 'is-set' : 'is-blocked'; ?>"><?php echo $edit_file_paths ? esc_html__( 'Paths set', 'aicom' ) : esc_html__( 'All blocked', 'aicom' ); ?></span>
+                                    </label>
+                                    <textarea name="res_file_paths" rows="2" placeholder="/var/www/html/wp-content/uploads/"><?php echo esc_textarea( $edit_file_paths ); ?></textarea>
+                                    <p class="aicom-res-hint is-warn"><?php esc_html_e( 'Empty = BLOCK all file operations. Add allowed directory prefixes, one per line.', 'aicom' ); ?></p>
+                                </div>
+                                <?php if ( AICOM_Module_Detector::is_polylang_active() ) : ?>
+                                <div class="aicom-res-field is-full <?php echo $edit_languages ? 'has-value' : ''; ?>">
+                                    <label class="aicom-res-label">
+                                        <?php esc_html_e( 'Languages', 'aicom' ); ?>
+                                        <span class="aicom-res-status <?php echo $edit_languages ? 'is-set' : 'is-unset'; ?>"><?php echo $edit_languages ? esc_html__( 'Active', 'aicom' ) : esc_html__( 'Inactive', 'aicom' ); ?></span>
+                                    </label>
+                                    <textarea name="res_languages" rows="2" placeholder="en&#10;fr"><?php echo esc_textarea( $edit_languages ); ?></textarea>
+                                    <p class="aicom-res-hint"><?php esc_html_e( 'One language code per line · empty = allow all', 'aicom' ); ?></p>
+                                </div>
+                                <?php endif; ?>
+                            </div>
                         </div>
                     </div>
 
@@ -359,6 +435,12 @@ $keys = $wpdb->get_results(
                                         <span class="aicom-preset-name"><?php echo esc_html( $cp['name'] ); ?></span>
                                         <span class="aicom-preset-count"><?php printf( esc_html( _n( '%d scope', '%d scopes', count( $cp_scopes ), 'aicom' ) ), count( $cp_scopes ) ); ?></span>
                                         <span class="aicom-preset-user-badge"><?php esc_html_e( 'Custom', 'aicom' ); ?></span>
+                                        <span class="aicom-preset-rename"
+                                              data-preset-id="<?php echo (int) $cp['id']; ?>"
+                                              title="<?php esc_attr_e( 'Rename preset', 'aicom' ); ?>" role="button" tabindex="0">&#9999;</span>
+                                        <span class="aicom-preset-duplicate"
+                                              data-preset-id="<?php echo (int) $cp['id']; ?>"
+                                              title="<?php esc_attr_e( 'Duplicate preset', 'aicom' ); ?>" role="button" tabindex="0">&#10064;</span>
                                         <span class="aicom-preset-delete"
                                               data-preset-id="<?php echo (int) $cp['id']; ?>"
                                               title="<?php esc_attr_e( 'Delete preset', 'aicom' ); ?>" role="button" tabindex="0">&#10005;</span>
@@ -430,6 +512,70 @@ $keys = $wpdb->get_results(
                                           style="width:100%;max-width:420px;font-family:monospace;font-size:0.85em"
                                           placeholder="<?php esc_attr_e( 'One IP or CIDR per line. Leave empty to allow all.', 'aicom' ); ?>"></textarea>
                                 <p class="aicom-field-desc"><?php esc_html_e( 'e.g. 203.0.113.5 or 192.168.1.0/24', 'aicom' ); ?></p>
+                            </div>
+                        </div>
+
+                        <!-- Resource Restrictions -->
+                        <div class="aicom-res-section">
+                            <div class="aicom-res-header">
+                                <span class="aicom-res-icon">&#128274;</span>
+                                <span class="aicom-res-title"><?php esc_html_e( 'Resource Restrictions', 'aicom' ); ?></span>
+                                <span class="aicom-res-chevron">&#9654;</span>
+                            </div>
+                            <div class="aicom-res-body">
+                                <p class="aicom-res-intro"><?php esc_html_e( 'Limit which WordPress resources this key can access. Restrictions are enforced per-call — leave a field empty to allow all values of that type.', 'aicom' ); ?></p>
+                                <div class="aicom-res-grid">
+                                    <div class="aicom-res-field">
+                                        <label class="aicom-res-label">
+                                            <?php esc_html_e( 'Post Types', 'aicom' ); ?>
+                                            <span class="aicom-res-status is-unset"><?php esc_html_e( 'Inactive', 'aicom' ); ?></span>
+                                        </label>
+                                        <textarea name="res_post_types" rows="3" placeholder="post&#10;page&#10;product"></textarea>
+                                        <p class="aicom-res-hint"><?php esc_html_e( 'One per line · empty = allow all', 'aicom' ); ?></p>
+                                    </div>
+                                    <div class="aicom-res-field">
+                                        <label class="aicom-res-label">
+                                            <?php esc_html_e( 'Taxonomies', 'aicom' ); ?>
+                                            <span class="aicom-res-status is-unset"><?php esc_html_e( 'Inactive', 'aicom' ); ?></span>
+                                        </label>
+                                        <textarea name="res_taxonomies" rows="3" placeholder="category&#10;post_tag"></textarea>
+                                        <p class="aicom-res-hint"><?php esc_html_e( 'One per line · empty = allow all', 'aicom' ); ?></p>
+                                    </div>
+                                    <div class="aicom-res-field">
+                                        <label class="aicom-res-label">
+                                            <?php esc_html_e( 'Meta Keys', 'aicom' ); ?>
+                                            <span class="aicom-res-status is-unset"><?php esc_html_e( 'Inactive', 'aicom' ); ?></span>
+                                        </label>
+                                        <textarea name="res_meta_keys" rows="3" placeholder="_price&#10;custom_field"></textarea>
+                                        <p class="aicom-res-hint"><?php esc_html_e( 'One per line · empty = allow all', 'aicom' ); ?></p>
+                                    </div>
+                                    <div class="aicom-res-field">
+                                        <label class="aicom-res-label">
+                                            <?php esc_html_e( 'WP Options', 'aicom' ); ?>
+                                            <span class="aicom-res-status is-unset"><?php esc_html_e( 'Inactive', 'aicom' ); ?></span>
+                                        </label>
+                                        <textarea name="res_options" rows="3" placeholder="blogname&#10;siteurl"></textarea>
+                                        <p class="aicom-res-hint"><?php esc_html_e( 'One per line · empty = allow all', 'aicom' ); ?></p>
+                                    </div>
+                                    <div class="aicom-res-field is-full is-warn-empty">
+                                        <label class="aicom-res-label">
+                                            <?php esc_html_e( 'File Paths', 'aicom' ); ?>
+                                            <span class="aicom-res-status is-blocked"><?php esc_html_e( 'All blocked', 'aicom' ); ?></span>
+                                        </label>
+                                        <textarea name="res_file_paths" rows="2" placeholder="/var/www/html/wp-content/uploads/"></textarea>
+                                        <p class="aicom-res-hint is-warn"><?php esc_html_e( 'Empty = BLOCK all file operations. Add allowed directory prefixes, one per line.', 'aicom' ); ?></p>
+                                    </div>
+                                    <?php if ( AICOM_Module_Detector::is_polylang_active() ) : ?>
+                                    <div class="aicom-res-field is-full">
+                                        <label class="aicom-res-label">
+                                            <?php esc_html_e( 'Languages', 'aicom' ); ?>
+                                            <span class="aicom-res-status is-unset"><?php esc_html_e( 'Inactive', 'aicom' ); ?></span>
+                                        </label>
+                                        <textarea name="res_languages" rows="2" placeholder="en&#10;fr"></textarea>
+                                        <p class="aicom-res-hint"><?php esc_html_e( 'One language code per line · empty = allow all', 'aicom' ); ?></p>
+                                    </div>
+                                    <?php endif; ?>
+                                </div>
                             </div>
                         </div>
 
