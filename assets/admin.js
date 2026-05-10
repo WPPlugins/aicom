@@ -398,10 +398,11 @@
     $(document).on( 'click', '.aicom-tb-lock-btn', function (e) {
         e.preventDefault();
         e.stopPropagation();
-        var $btn  = $(this);
-        var mode  = $btn.data('lock');
-        var nonce = $btn.data('nonce');
-        $.post( ajaxurl, { action: 'aicom_toolbar_lock', lock_mode: mode, nonce: nonce }, function (res) {
+        var $btn    = $(this);
+        var mode    = $btn.data('lock');
+        var nonce   = $btn.data('nonce');
+        var lockUrl = (typeof AICOM_MCP !== 'undefined' && AICOM_MCP.ajaxUrl) || ajaxurl;
+        $.post( lockUrl, { action: 'aicom_toolbar_lock', lock_mode: mode, nonce: nonce }, function (res) {
             if ( ! res.success ) { return; }
             var status = res.data.lock_status;
             // Update active state on buttons.
