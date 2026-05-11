@@ -27,8 +27,9 @@ $scope_tree = [
         'manage.menus'      => [ __( 'Navigation menus',                   'aicom' ), 'med' ],
     ],
     __( 'Media & Files', 'aicom' ) => [
-        'manage.media' => [ __( 'Upload & manage media library', 'aicom' ), 'med' ],
-        'manage.files' => [ __( 'Direct file system access',     'aicom' ), 'high' ],
+        'manage.media' => [ __( 'Upload & manage media library',          'aicom' ), 'med' ],
+        'manage.files' => [ __( 'Direct file system access',              'aicom' ), 'high' ],
+        'manage.a11y'  => [ __( 'Accessibility audits & alt text fixes',  'aicom' ), 'med' ],
     ],
     __( 'Users & Roles', 'aicom' ) => [
         'read.users'   => [ __( 'List & read user profiles',   'aicom' ), 'med' ],
