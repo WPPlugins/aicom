@@ -44,6 +44,7 @@ class AICOM_Admin {
         add_submenu_page( self::MENU_SLUG, __( 'Safety', 'aicom' ),      __( 'Safety', 'aicom' ),      self::CAPABILITY, 'aicom-safety',           [ $this, 'page_safety' ] );
         add_submenu_page( self::MENU_SLUG, __( 'Modules', 'aicom' ),     __( 'Modules', 'aicom' ),     self::CAPABILITY, 'aicom-modules',          [ $this, 'page_modules' ] );
         add_submenu_page( self::MENU_SLUG, __( 'Backups', 'aicom' ),     __( 'Backups', 'aicom' ),     self::CAPABILITY, 'aicom-backups',          [ $this, 'page_backups' ] );
+        add_submenu_page( self::MENU_SLUG, __( 'Skills', 'aicom' ),      __( 'Skills', 'aicom' ),      self::CAPABILITY, 'aicom-skills',           [ $this, 'page_skills' ] );
     }
 
     // ── Asset Enqueuing ───────────────────────────────────────────────────
@@ -106,6 +107,11 @@ class AICOM_Admin {
     public function page_backups(): void {
         $this->require_cap();
         require AICOM_DIR . 'admin/pages/backups.php';
+    }
+
+    public function page_skills(): void {
+        $this->require_cap();
+        require AICOM_DIR . 'admin/pages/skills.php';
     }
 
     // ── Admin notices (key created / rotated) ─────────────────────────────
@@ -280,6 +286,94 @@ class AICOM_Admin {
             case 'save_schedule':
                 $this->handle_save_schedule();
                 break;
+
+            case 'skills_activate':
+                $skill_id = absint( wp_unslash( $_POST['skill_id'] ?? 0 ) );
+                AICOM_Skills::set_status( $skill_id, 'active' );
+                wp_safe_redirect( admin_url( 'admin.php?page=aicom-skills&tab=skills&updated=activated' ) );
+                exit;
+
+            case 'skills_save_draft':
+                $skill_id = absint( wp_unslash( $_POST['skill_id'] ?? 0 ) );
+                AICOM_Skills::set_status( $skill_id, 'draft' );
+                wp_safe_redirect( admin_url( 'admin.php?page=aicom-skills&tab=skills&updated=draft' ) );
+                exit;
+
+            case 'skills_archive':
+                $skill_id = absint( wp_unslash( $_POST['skill_id'] ?? 0 ) );
+                AICOM_Skills::set_status( $skill_id, 'archived' );
+                wp_safe_redirect( admin_url( 'admin.php?page=aicom-skills&tab=skills&updated=archived' ) );
+                exit;
+
+            case 'skills_delete':
+                $skill_id = absint( wp_unslash( $_POST['skill_id'] ?? 0 ) );
+                if ( ! empty( $_POST['confirm'] ) ) {
+                    AICOM_Skills::delete( $skill_id );
+                }
+                wp_safe_redirect( admin_url( 'admin.php?page=aicom-skills&tab=suggested&updated=rejected' ) );
+                exit;
+
+            case 'skills_accept_proposal':
+                $proposal_id = absint( wp_unslash( $_POST['proposal_id'] ?? 0 ) );
+                $original_id = absint( wp_unslash( $_POST['original_id'] ?? 0 ) );
+                $proposal    = AICOM_Skills::get( $proposal_id );
+                if ( $proposal && $original_id ) {
+                    $patch = array_intersect_key( $proposal, array_flip( [ 'name', 'description', 'steps', 'rules', 'tags', 'input_schema', 'permissions', 'type' ] ) );
+                    AICOM_Skills::update( $original_id, $patch );
+                    AICOM_Skills::delete( $proposal_id );
+                }
+                wp_safe_redirect( admin_url( 'admin.php?page=aicom-skills&tab=proposals&updated=accepted' ) );
+                exit;
+
+            case 'skills_toggle_suggestions':
+                $enabled = ! empty( $_POST['suggestions_enabled'] );
+                update_option( 'aicom_skill_suggestions', $enabled ? '1' : '0' );
+                wp_safe_redirect( admin_url( 'admin.php?page=aicom-skills&settings_saved=1' ) );
+                exit;
+
+            case 'skills_export':
+                $skill_id = absint( wp_unslash( $_POST['skill_id'] ?? 0 ) );
+                $skill    = AICOM_Skills::get( $skill_id );
+                if ( ! $skill ) {
+                    wp_safe_redirect( admin_url( 'admin.php?page=aicom-skills&error=not_found' ) );
+                    exit;
+                }
+                $export = array_filter( [
+                    'name'         => $skill['name'],
+                    'slug'         => $skill['slug'],
+                    'description'  => $skill['description'] ?: null,
+                    'type'         => $skill['type'],
+                    'input_schema' => $skill['input_schema'] ?: null,
+                    'rules'        => $skill['rules'] ?: null,
+                    'steps'        => $skill['steps'] ?: null,
+                    'permissions'  => $skill['permissions'] ?: null,
+                    'tags'         => $skill['tags'] ?: null,
+                ], fn( $v ) => $v !== null );
+                nocache_headers();
+                header( 'Content-Type: application/json; charset=utf-8' );
+                header( 'Content-Disposition: attachment; filename="' . sanitize_file_name( $skill['slug'] ) . '.json"' );
+                // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+                echo wp_json_encode( $export, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES );
+                exit;
+
+            case 'skills_import_json':
+                $json_raw = sanitize_textarea_field( wp_unslash( $_POST['skill_json'] ?? '' ) );
+                $data     = json_decode( $json_raw, true );
+                if ( ! is_array( $data ) || empty( $data['name'] ) ) {
+                    wp_safe_redirect( admin_url( 'admin.php?page=aicom-skills&tab=skills&import=1&import_error=invalid_json' ) );
+                    exit;
+                }
+                if ( empty( $data['slug'] ) ) {
+                    $data['slug'] = sanitize_title( $data['name'] );
+                }
+                $data['status'] = 'draft';
+                $result = AICOM_Skills::create( $data );
+                if ( is_wp_error( $result ) ) {
+                    wp_safe_redirect( admin_url( 'admin.php?page=aicom-skills&tab=skills&import=1&import_error=' . urlencode( $result->get_error_code() ) ) );
+                    exit;
+                }
+                wp_safe_redirect( admin_url( 'admin.php?page=aicom-skills&tab=skills&imported=' . (int) $result['id'] ) );
+                exit;
 
             default:
                 wp_safe_redirect( admin_url( 'admin.php?page=' . self::MENU_SLUG . '&error=unknown_action' ) );

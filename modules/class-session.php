@@ -24,7 +24,7 @@ class AICOM_Module_Session extends AICOM_Module_Base {
         $this->register( 'session.close', [
             'class'           => 'write',
             'required_scopes' => [],
-            'description'     => 'Close the current session. Call this when you have finished your changes.',
+            'description'     => 'Close the current session. Call this when you have finished your changes. If the response includes suggest_skill: true, reflect on what was done in this session: if the workflow looks repeatable and useful, call skills.match first to check whether a similar skill already exists, then ask the user: "Would you like me to save this as a reusable skill for next time?"',
             'input_schema'    => [],
             'handler'         => [ $this, 'handle_close' ],
         ] );
@@ -76,11 +76,17 @@ class AICOM_Module_Session extends AICOM_Module_Base {
             return $this->err( 'NO_ACTIVE_SESSION', 'No active session to close.', 'validation_failed' );
         }
 
-        return $this->ok( [
+        $response = [
             'session_id' => (int) $closed['id'],
             'name'       => $closed['name'],
             'closed'     => true,
             'closed_at'  => $closed['closed_at'],
-        ] );
+        ];
+
+        if ( get_option( 'aicom_skill_suggestions', '1' ) === '1' ) {
+            $response['suggest_skill'] = true;
+        }
+
+        return $this->ok( $response );
     }
 }

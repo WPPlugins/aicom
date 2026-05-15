@@ -37,6 +37,11 @@ $scope_tree = [
         'delete.users' => [ __( 'Delete users',                'aicom' ), 'high' ],
         'manage.roles' => [ __( 'Manage roles & capabilities', 'aicom' ), 'high' ],
     ],
+    __( 'Skills', 'aicom' ) => [
+        'read.skills'   => [ __( 'List, search and run Skills',                          'aicom' ), 'low'  ],
+        'manage.skills' => [ __( 'Create, update, archive and delete Skills',            'aicom' ), 'high' ],
+        'learn.skills'  => [ __( 'Suggest and propose Skill updates from sessions',      'aicom' ), 'med'  ],
+    ],
     __( 'Site Configuration', 'aicom' ) => [
         'manage.wordpress.settings' => [ __( 'WordPress options/settings',  'aicom' ), 'critical' ],
         'manage.plugins'            => [ __( 'Plugin management & updates',  'aicom' ), 'critical' ],
@@ -436,15 +441,17 @@ $keys = $wpdb->get_results(
                                         <span class="aicom-preset-name"><?php echo esc_html( $cp['name'] ); ?></span>
                                         <span class="aicom-preset-count"><?php printf( esc_html( _n( '%d scope', '%d scopes', count( $cp_scopes ), 'aicom' ) ), count( $cp_scopes ) ); ?></span>
                                         <span class="aicom-preset-user-badge"><?php esc_html_e( 'Custom', 'aicom' ); ?></span>
-                                        <span class="aicom-preset-rename"
-                                              data-preset-id="<?php echo (int) $cp['id']; ?>"
-                                              title="<?php esc_attr_e( 'Rename preset', 'aicom' ); ?>" role="button" tabindex="0">&#9999;</span>
-                                        <span class="aicom-preset-duplicate"
-                                              data-preset-id="<?php echo (int) $cp['id']; ?>"
-                                              title="<?php esc_attr_e( 'Duplicate preset', 'aicom' ); ?>" role="button" tabindex="0">&#10064;</span>
-                                        <span class="aicom-preset-delete"
-                                              data-preset-id="<?php echo (int) $cp['id']; ?>"
-                                              title="<?php esc_attr_e( 'Delete preset', 'aicom' ); ?>" role="button" tabindex="0">&#10005;</span>
+                                        <span class="aicom-preset-actions">
+                                            <span class="aicom-preset-rename"
+                                                  data-preset-id="<?php echo (int) $cp['id']; ?>"
+                                                  title="<?php esc_attr_e( 'Rename', 'aicom' ); ?>" role="button" tabindex="0">&#9999;</span>
+                                            <span class="aicom-preset-duplicate"
+                                                  data-preset-id="<?php echo (int) $cp['id']; ?>"
+                                                  title="<?php esc_attr_e( 'Duplicate', 'aicom' ); ?>" role="button" tabindex="0">&#10064;</span>
+                                            <span class="aicom-preset-delete"
+                                                  data-preset-id="<?php echo (int) $cp['id']; ?>"
+                                                  title="<?php esc_attr_e( 'Delete', 'aicom' ); ?>" role="button" tabindex="0">&#10005;</span>
+                                        </span>
                                     </button>
                                     <?php endforeach; ?>
 

@@ -3,7 +3,7 @@ Contributors: dudaster
 Tags: mcp, ai, automation, rest-api, ai-agent, claude, claude-code, openclaw, accessibility, yoast, codex
 Requires at least: 6.0
 Tested up to: 6.9
-Stable tag: 3.3.0
+Stable tag: 3.5.0
 Requires PHP: 7.4
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -12,7 +12,7 @@ Use your AI subscription to manage WordPress: create Elementor pages, update con
 
 == Description ==
 
-**AICOM - AI Commander** connects your WordPress site to any AI agent via MCP (Model Context Protocol). Use your existing AI subscription — Claude Code, OpenAI Codex, OpenClaw, Celine, Goose, or any MCP-compatible client — to manage content, build pages, run audits, and automate repetitive tasks, all without leaving your AI interface.
+**AICOM - AI Commander** connects your WordPress site to any AI agent via MCP (Model Context Protocol) or OpenAPI. Use your existing AI subscription — Claude Code, OpenAI Codex, ChatGPT Custom GPTs, Copilot Studio, Dify, n8n, OpenClaw, Celine, Goose, or any MCP-compatible client — to manage content, build pages, run audits, and automate repetitive tasks, all without leaving your AI interface.
 
 No more copy-pasting between your AI assistant and the WordPress dashboard. Describe what you want, and your agent does it — safely, with a full record of every action.
 
@@ -72,6 +72,7 @@ A typical AI-driven accessibility workflow: run the site report, get the list of
 * **Accessibility specialists** who want to audit and remediate WCAG issues at scale with AI assistance
 * **Claude Code users** — point AICOM as an MCP server from your terminal and control WordPress alongside your code
 * **OpenAI Codex users** — connect Codex to your site via AICOM's MCP endpoint and let it manage content as part of your dev workflow
+* **ChatGPT, Copilot Studio, Dify, n8n users** — import the OpenAPI schema URL into any OpenAPI-compatible client; all tools are discovered automatically with Bearer auth
 * **OpenClaw / Celine / Goose users** — native MCP connector, works out of the box
 
 = How it works =
@@ -178,10 +179,24 @@ Yes. Each API key has an optional IP allowlist. If set, requests from any other 
 
 == Changelog ==
 
+= 3.5.0 =
+* New: JSON-RPC 2.0 batch support — send multiple tool calls in a single request as a top-level JSON array; each item is dispatched independently and responses are returned as an array. Notifications (items without id) are processed but excluded from the response per spec.
+* New: Skills detail view — click Details in the action menu to see a full readable breakdown of a skill (input schema, steps, rules, tags, permissions) with an Export JSON button.
+* New: Skills import — paste a skill JSON definition directly in the admin UI to create a draft skill without calling the MCP API.
+* New: Skills archive & restore — archived skills are now visible in the list with Restore and Delete actions.
+* Improvement: Audit Logs — merged the separate Logs and Filters tabs into a single Logs tab; the filter form is always visible at the top.
+* Improvement: API Keys — preset action icons (rename ✏, duplicate ❐, delete ✕) are now grouped horizontally with CSS tooltips on hover.
+
+= 3.4.0 =
+* New: Skills — define reusable AI procedures (steps, rules, input schema, permissions) that agents can discover, run, and propose updates to. Includes 11 MCP tools: skills.list, skills.get, skills.match, skills.compare, skills.run, skills.create, skills.activate, skills.update, skills.archive, skills.delete, skills.import, skills.suggest_from_session, skills.propose_update.
+* New: Skills admin UI — four-tab panel (Skills, Suggested, Proposals, History) with kebab action menus, search, and type/status filters.
+* New: Three new API key scopes: manage.skills, read.skills, learn.skills.
+* New: session.close response includes suggest_skill: true when skill suggestions are enabled, prompting the agent to offer saving the workflow as a reusable skill.
+
 = 3.3.0 =
 * New: OpenAPI schema endpoint — GET /wp-json/aicom/v1/schema generates a live OpenAPI 3.0 spec from all registered tools.
-* New: Individual tool REST endpoints — POST /wp-json/aicom/v1/tools/{tool.name} for ChatGPT Custom GPT Actions compatibility.
-* Import the schema URL into a Custom GPT Action, set Authentication → Bearer, and ChatGPT discovers all tools automatically.
+* New: Individual tool REST endpoints — POST /wp-json/aicom/v1/tools/{tool.name} compatible with any OpenAPI client.
+* Works with ChatGPT Custom GPT Actions, Microsoft Copilot Studio, Dify, Flowise, n8n, Make.com, LangChain, Semantic Kernel, and any client that supports OpenAPI 3.0 + Bearer auth. Point at the schema URL, add your AICOM key, and all tools are discovered automatically.
 
 = 3.2.0 =
 * New: Accessibility module — a11y.images_missing_alt, a11y.audit_post, a11y.set_image_alt, a11y.site_report tools for AI-driven WCAG remediation.
