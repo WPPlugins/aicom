@@ -11,75 +11,6 @@ class AICOM_Auth {
     const PREFIX_MARKER = 'aicom_';
     const PREFIX_LEN    = 14; // "aicom_" (6) + 8 random chars
 
-    // ── Authoritative scope vocabulary ────────────────────────────────────
-    /**
-     * The complete, ordered scope tree displayed by the manual API Keys form
-     * and validated against by the Hub management channel. This is the
-     * single source of truth for what permissions a key can hold on this
-     * Local site. Adding a scope here is the only way to make it minteable.
-     *
-     * Shape: [ group_label => [ scope_slug => [ description, risk_level ] ] ]
-     */
-    public static function scope_tree(): array {
-        return [
-            __( 'WordPress Core', 'aicom' ) => [
-                'read.wp'           => [ __( 'Read posts, terms, meta, settings', 'aicom' ), 'low' ],
-                'write.wp.posts'    => [ __( 'Create & edit posts/pages',          'aicom' ), 'med' ],
-                'delete.wp.posts'   => [ __( 'Trash & delete posts',               'aicom' ), 'med' ],
-                'manage.meta'       => [ __( 'Post meta read/write',               'aicom' ), 'med' ],
-                'manage.taxonomies' => [ __( 'Categories, tags, taxonomies',       'aicom' ), 'med' ],
-                'manage.menus'      => [ __( 'Navigation menus',                   'aicom' ), 'med' ],
-            ],
-            __( 'Media & Files', 'aicom' ) => [
-                'manage.media' => [ __( 'Upload & manage media library',          'aicom' ), 'med' ],
-                'manage.files' => [ __( 'Direct file system access',              'aicom' ), 'high' ],
-                'manage.a11y'  => [ __( 'Accessibility audits & alt text fixes',  'aicom' ), 'med' ],
-            ],
-            __( 'Users & Roles', 'aicom' ) => [
-                'read.users'   => [ __( 'List & read user profiles',   'aicom' ), 'med' ],
-                'manage.users' => [ __( 'Create & update users',       'aicom' ), 'high' ],
-                'delete.users' => [ __( 'Delete users',                'aicom' ), 'high' ],
-                'manage.roles' => [ __( 'Manage roles & capabilities', 'aicom' ), 'high' ],
-            ],
-            __( 'Skills', 'aicom' ) => [
-                'read.skills'   => [ __( 'List, search and run Skills',                          'aicom' ), 'low'  ],
-                'manage.skills' => [ __( 'Create, update, archive and delete Skills',            'aicom' ), 'high' ],
-                'learn.skills'  => [ __( 'Suggest and propose Skill updates from sessions',      'aicom' ), 'med'  ],
-            ],
-            __( 'Site Configuration', 'aicom' ) => [
-                'manage.wordpress.settings' => [ __( 'WordPress options/settings',  'aicom' ), 'critical' ],
-                'manage.plugins'            => [ __( 'Plugin management & updates',  'aicom' ), 'critical' ],
-                'manage.backups'            => [ __( 'Backup & restore data',        'aicom' ), 'high' ],
-                'manage.security.hardening' => [ __( 'Security hardening switches', 'aicom' ), 'med', __( 'Turn security hardening on or off, such as disabling XML-RPC. Every change is snapshotted, so Restore session puts it back. Does not allow changing any other setting.', 'aicom' ) ],
-            ],
-            __( 'Integrations', 'aicom' ) => [
-                'read.woocommerce'            => [ __( 'Read WooCommerce data (products, categories, settings)', 'aicom' ), 'low' ],
-                'manage.woocommerce.products' => [ __( 'Manage WooCommerce products',     'aicom' ), 'med' ],
-                'manage.woocommerce.settings' => [ __( 'Manage WooCommerce settings',     'aicom' ), 'high' ],
-                'read.elementor'              => [ __( 'Read Elementor pages and widgets', 'aicom' ), 'low' ],
-                'manage.elementor'            => [ __( 'Edit Elementor pages and widgets', 'aicom' ), 'med' ],
-                'read.polylang'               => [ __( 'Read Polylang languages and translation links', 'aicom' ), 'low', __( 'View configured languages, and see which language a post/term/string has and which translations are linked to it. No changes allowed.', 'aicom' ) ],
-                'manage.polylang'             => [ __( 'Manage Polylang Post translations',    'aicom' ), 'med', __( 'Set the language of a post/page, and link or unlink its translations. Does not allow changing category/tag languages, site string translations, or Polylang\'s own settings.', 'aicom' ) ],
-                'manage.polylang.settings'    => [ __( 'Manage Polylang Term & String translations', 'aicom' ), 'high', __( 'Set the language of categories/tags and their translation links, and translate site strings (site title, tagline, date/time formats). Does not allow adding/removing languages or changing Polylang\'s own settings.', 'aicom' ) ],
-                'read.wpml'                   => [ __( 'Read WPML languages and translation links', 'aicom' ), 'low', __( 'View configured languages, and see which language a post/term has and which translations are linked to it. No changes allowed.', 'aicom' ) ],
-                'manage.wpml'                 => [ __( 'Manage WPML translations', 'aicom' ), 'high', __( 'Set the language of posts/pages and taxonomy terms, and link or unlink their translations. Does not allow adding/removing languages or changing WPML\'s own settings — no AICOM tool exposes that.', 'aicom' ) ],
-                'manage.yoast'                => [ __( 'Edit Yoast SEO fields (reading is covered by Read posts/terms/meta)', 'aicom' ), 'med' ],
-                'manage.seopress'             => [ __( 'Edit SEOPress SEO fields (reading is covered by Read posts/terms/meta)', 'aicom' ), 'med' ],
-                'manage.clautron'             => [ __( 'Edit Clautron blueprints, including custom CSS and JavaScript (reading is covered by Read posts/terms/meta)', 'aicom' ), 'med', __( 'Install, change and deactivate Clautron capabilities and blueprints. These can add custom CSS and JavaScript to the site, so this permission includes WordPress\'s unfiltered_html, which only administrators and editors have — except on multisite and where DISALLOW_UNFILTERED_HTML is set, where WordPress refuses it to everyone but super admins.', 'aicom' ) ],
-            ],
-        ];
-    }
-
-    /** Flattened slug → [description, risk] map. Useful for validation. */
-    public static function scope_flat(): array {
-        return array_merge( ...array_values( self::scope_tree() ) );
-    }
-
-    /** Just the slugs, ordered. Used by validators. */
-    public static function scope_slugs(): array {
-        return array_keys( self::scope_flat() );
-    }
-
     // ── Key Generation ────────────────────────────────────────────────────
 
     /**
@@ -364,81 +295,22 @@ class AICOM_Auth {
     }
 
     /**
-     * Returns true if the key is currently within its configured working hours,
-     * OR the key has no working_hours restriction at all (most keys).
-     *
-     * Mirrors AICOM_Lock_Manager::get_schedule_lock() but scoped per-key.
-     * Stored under restrictions_json.working_hours:
-     *   { enabled, days:[0..6], start:'HH:MM', end:'HH:MM' }
-     */
-    public static function check_working_hours( array $key_record ): bool {
-        $restrictions = json_decode( $key_record['restrictions_json'] ?? '{}', true ) ?: [];
-        $wh = $restrictions['working_hours'] ?? null;
-        if ( empty( $wh ) || empty( $wh['enabled'] ) ) {
-            return true; // no schedule on this key
-        }
-
-        $tz    = wp_timezone();
-        $now   = new DateTimeImmutable( 'now', $tz );
-        $day   = (int) $now->format( 'w' );
-        $time  = $now->format( 'H:i' );
-        $days  = array_map( 'intval', $wh['days'] ?? [] );
-        $start = $wh['start'] ?? '09:00';
-        $end   = $wh['end']   ?? '18:00';
-
-        return in_array( $day, $days, true ) && $time >= $start && $time < $end;
-    }
-
-    /**
      * Returns true if key has ALL required scopes.
      */
     public static function check_scopes( array $key_record, array $required_scopes ): bool {
-        return empty( self::missing_scopes( $key_record, $required_scopes ) );
-    }
-
-    public static function missing_scopes( array $key_record, array $required_scopes ): array {
         if ( empty( $required_scopes ) ) {
-            return [];
+            return true;
         }
+
         $key_scopes = json_decode( $key_record['scopes_json'], true ) ?: [];
-        $key_scopes = self::expand_implied_scopes( $key_scopes );
-        return array_values( array_filter( $required_scopes, fn( $s ) => ! in_array( $s, $key_scopes, true ) ) );
-    }
 
-    /**
-     * Expand a key's declared scopes with implied ones so a write-level scope
-     * automatically grants the matching read-level scope. Keeps old keys
-     * (issued before read.* scopes for integrations existed) working without
-     * forcing the user to re-mint them.
-     *
-     * Implication rule: holding any `manage.*` (or `write.*`/`delete.*`) on an
-     * integration also satisfies `read.<integration>`.
-     */
-    public static function expand_implied_scopes( array $scopes ): array {
-        $implications = self::scope_implications();
-
-        foreach ( $implications as $write_scope => $implied_read ) {
-            if ( in_array( $write_scope, $scopes, true ) && ! in_array( $implied_read, $scopes, true ) ) {
-                $scopes[] = $implied_read;
+        foreach ( $required_scopes as $scope ) {
+            if ( ! in_array( $scope, $key_scopes, true ) ) {
+                return false;
             }
         }
 
-        return $scopes;
-    }
-
-    /**
-     * Map of write-level scope → implied read scope. Single source of truth so
-     * both check_scopes() and the admin UI hint stay aligned.
-     */
-    public static function scope_implications(): array {
-        return [
-            'manage.woocommerce.products' => 'read.woocommerce',
-            'manage.woocommerce.settings' => 'read.woocommerce',
-            'manage.elementor'            => 'read.elementor',
-            'manage.polylang'             => 'read.polylang',
-            'manage.polylang.settings'    => 'read.polylang',
-            'manage.wpml'                 => 'read.wpml',
-        ];
+        return true;
     }
 
     // ── Request Parsing ───────────────────────────────────────────────────

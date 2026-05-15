@@ -5,7 +5,7 @@
  */
 class AICOM_DB {
 
-    const DB_VERSION    = '5.0';
+    const DB_VERSION    = '4.5';
     const VERSION_OPT   = 'aicom_db_version';
 
     public static function install(): void {
@@ -98,10 +98,6 @@ class AICOM_DB {
 
         // v4.5: add skills + skill_revisions tables (handled by dbDelta in create_tables).
 
-        // v4.6: add aicom_hub_pairings + aicom_hub_nonces for the Hub↔Local
-        // management channel (PRD §16). dbDelta in create_tables() handles the
-        // CREATE; nothing to ALTER here.
-
         // v4.4: add tool_class to logs for graph color breakdown.
         if ( version_compare( $current, '4.4', '<' ) ) {
             $wpdb->hide_errors();
@@ -117,21 +113,6 @@ class AICOM_DB {
             $wpdb->query( "UPDATE $t SET tool_class = 'write'           WHERE tool_class IS NULL" );
             $wpdb->show_errors();
         }
-
-        // v4.7: SHOW COLUMNS-based defensive migration. Earlier versions had a
-        // race in install() where run_migrations() ran before create_tables(),
-        // so on a fresh install the ALTER TABLE statements that should have
-        // added session_id failed (table didn't exist yet), then create_tables
-        // ran with an older schema that lacked session_id, then VERSION_OPT
-        // was bumped to current — so the v4.3 migration above never ran again.
-        // Result: anconav.ro and any other fresh install of 3.x had a logs
-        // table missing session_id, which made every audit log insert fail
-        // silently. This block fixes that regardless of stored version.
-        self::ensure_column( 'aicom_logs',    'session_id', 'BIGINT UNSIGNED NULL AFTER request_id' );
-        self::ensure_column( 'aicom_backups', 'session_id', 'BIGINT UNSIGNED NULL AFTER request_id' );
-
-        // v4.8: add aicom_idempotency_keys for tool-call idempotency (handled by
-        // dbDelta in create_tables) — brand-new table, nothing to ALTER here.
 
         // v4.0: rename tables from acl_* → aicom_* (second rebrand).
         if ( version_compare( $current, '4.0', '<' ) ) {
@@ -152,39 +133,6 @@ class AICOM_DB {
 
             $wpdb->show_errors();
         }
-    }
-
-    /**
-     * Idempotent column add. Checks SHOW COLUMNS (works on any MySQL/MariaDB
-     * version, unlike `ADD COLUMN IF NOT EXISTS` which requires MySQL ≥ 8.0.29
-     * or MariaDB). Also creates an index on the new column.
-     *
-     * @param string $table_short e.g. 'aicom_logs' (without prefix)
-     * @param string $column      column name
-     * @param string $spec        SQL type + position (e.g. 'BIGINT UNSIGNED NULL AFTER request_id')
-     */
-    private static function ensure_column( string $table_short, string $column, string $spec ): void {
-        global $wpdb;
-        $table = $wpdb->prefix . $table_short;
-
-        // Table must exist; otherwise create_tables() will build it correctly
-        // a moment later with the column included.
-        $table_exists = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) );
-        if ( $table_exists !== $table ) {
-            return;
-        }
-
-        $exists = $wpdb->get_results( $wpdb->prepare( "SHOW COLUMNS FROM `{$table}` LIKE %s", $column ) );
-        if ( ! empty( $exists ) ) {
-            return;
-        }
-
-        $wpdb->hide_errors();
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table/column/spec are internal, not user input
-        $wpdb->query( "ALTER TABLE `{$table}` ADD COLUMN `{$column}` {$spec}" );
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-        $wpdb->query( "ALTER TABLE `{$table}` ADD INDEX `idx_{$column}` (`{$column}`)" );
-        $wpdb->show_errors();
     }
 
     private static function create_tables(): void {
@@ -218,7 +166,6 @@ class AICOM_DB {
             id                  BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
             created_at          DATETIME        NOT NULL,
             request_id          VARCHAR(64)     NOT NULL,
-            session_id          BIGINT UNSIGNED NULL,
             remote_ip           VARCHAR(45)     NOT NULL,
             api_key_id          BIGINT UNSIGNED NULL,
             api_key_label       VARCHAR(191)    NULL,
@@ -242,7 +189,6 @@ class AICOM_DB {
             KEY idx_ip_created       (remote_ip, created_at),
             KEY idx_key_created      (api_key_id, created_at),
             KEY idx_request_id       (request_id),
-            KEY idx_session_id       (session_id),
             KEY idx_tool_class       (tool_class)
         ) $charset;";
 
@@ -251,7 +197,6 @@ class AICOM_DB {
             id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
             created_at    DATETIME        NOT NULL,
             request_id    VARCHAR(64)     NULL,
-            session_id    BIGINT UNSIGNED NULL,
             api_key_id    BIGINT UNSIGNED NULL,
             tool_name     VARCHAR(191)    NULL,
             target_type   VARCHAR(64)     NULL,
@@ -260,7 +205,6 @@ class AICOM_DB {
             payload_json  LONGTEXT        NULL,
             PRIMARY KEY (id),
             KEY idx_created_at (created_at),
-            KEY idx_session_id (session_id),
             KEY idx_target     (target_type, target_id)
         ) $charset;";
 
@@ -274,12 +218,9 @@ class AICOM_DB {
             status        VARCHAR(20)     NOT NULL DEFAULT 'open',
             opened_at     DATETIME        NOT NULL,
             closed_at     DATETIME        NULL,
-            base_session_id VARCHAR(64)   NULL DEFAULT NULL,
-            source        VARCHAR(20)     NOT NULL DEFAULT 'local',
             PRIMARY KEY (id),
             KEY idx_api_key_status (api_key_id, status),
-            KEY idx_opened_at      (opened_at),
-            KEY idx_base_session   (base_session_id)
+            KEY idx_opened_at      (opened_at)
         ) $charset;";
 
         // ── User Presets ──────────────────────────────────────────────────
@@ -333,69 +274,6 @@ class AICOM_DB {
             KEY idx_skill_version (skill_id, version)
         ) $charset;";
 
-        // ── Hub Pairings ──────────────────────────────────────────────────
-        // One row per AICOM Hub paired with this site. management_secret is
-        // sodium_crypto_secretbox-encrypted (key = wp_salt('secure_auth')).
-        $sql_hub_pairings = "CREATE TABLE {$wpdb->prefix}aicom_hub_pairings (
-            id                          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-            hub_id                      VARCHAR(64)     NOT NULL,
-            hub_url                     VARCHAR(255)    NOT NULL,
-            management_key_id           VARCHAR(64)     NOT NULL,
-            management_secret_encrypted LONGTEXT        NOT NULL,
-            paired_at                   DATETIME        NOT NULL,
-            last_seen                   DATETIME        NULL,
-            PRIMARY KEY (id),
-            UNIQUE KEY idx_hub (hub_id),
-            KEY idx_key_id (management_key_id)
-        ) $charset;";
-
-        // ── Hub Nonces (replay protection for /management) ────────────────
-        $sql_hub_nonces = "CREATE TABLE {$wpdb->prefix}aicom_hub_nonces (
-            key_id  VARCHAR(64) NOT NULL,
-            nonce   VARCHAR(64) NOT NULL,
-            seen_at DATETIME    NOT NULL,
-            PRIMARY KEY (key_id, nonce),
-            KEY idx_seen (seen_at)
-        ) $charset;";
-
-        // ── Idempotency Keys ────────────────────────────────────────────────
-        // Dedupe for retried write/destructive/admin_sensitive tool calls that
-        // pass an idempotency_key argument. Claimed atomically via INSERT IGNORE
-        // on the composite PK, same pattern as aicom_hub_nonces above.
-        $sql_idempotency = "CREATE TABLE {$wpdb->prefix}aicom_idempotency_keys (
-            api_key_id      BIGINT UNSIGNED NOT NULL,
-            idempotency_key VARCHAR(191)    NOT NULL,
-            tool_name       VARCHAR(191)    NOT NULL,
-            args_hash       CHAR(64)        NOT NULL,
-            status          VARCHAR(20)     NOT NULL DEFAULT 'in_progress',
-            result_json     LONGTEXT        NULL,
-            created_at      DATETIME        NOT NULL,
-            PRIMARY KEY (api_key_id, idempotency_key),
-            KEY idx_created (created_at)
-        ) $charset;";
-
-        // ── AICOMBase event queue (v4.9) ──────────────────────────────────
-        // Durable buffer for session/action/security/lock events; flushed in
-        // batches of <=200 by the AICOMBase heartbeat. See class-base-events.php.
-        $sql_base_events = "CREATE TABLE {$wpdb->prefix}aicom_base_events (
-            id         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-            event_type VARCHAR(32)     NOT NULL,
-            payload    LONGTEXT        NOT NULL,
-            created_at DATETIME        NOT NULL,
-            attempts   SMALLINT UNSIGNED NOT NULL DEFAULT 0,
-            PRIMARY KEY (id),
-            KEY idx_created (created_at)
-        ) $charset;";
-
-        // ── AICOMBase authorization-token nonces (v4.9) ───────────────────
-        // Single-use nonces of execution tokens; TTL > max token lifetime.
-        $sql_base_nonces = "CREATE TABLE {$wpdb->prefix}aicom_base_nonces (
-            nonce      VARCHAR(64) NOT NULL,
-            expires_at DATETIME    NOT NULL,
-            PRIMARY KEY (nonce),
-            KEY idx_expires (expires_at)
-        ) $charset;";
-
         dbDelta( $sql_keys );
         dbDelta( $sql_logs );
         dbDelta( $sql_backups );
@@ -403,10 +281,5 @@ class AICOM_DB {
         dbDelta( $sql_presets );
         dbDelta( $sql_skills );
         dbDelta( $sql_skill_revisions );
-        dbDelta( $sql_hub_pairings );
-        dbDelta( $sql_hub_nonces );
-        dbDelta( $sql_idempotency );
-        dbDelta( $sql_base_events );
-        dbDelta( $sql_base_nonces );
     }
 }

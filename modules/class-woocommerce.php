@@ -16,7 +16,7 @@ class AICOM_Module_WooCommerce extends AICOM_Module_Base {
         // ── Products ───────────────────────────────────────────────────────
         $this->register( 'wc.products.list', [
             'class'           => 'read',
-            'required_scopes' => [ 'read.woocommerce' ],
+            'required_scopes' => [ $rs . '.products' ],
             'dependency'      => $dep,
             'description'     => 'List WooCommerce products.',
             'input_schema'    => [
@@ -30,7 +30,7 @@ class AICOM_Module_WooCommerce extends AICOM_Module_Base {
 
         $this->register( 'wc.products.get', [
             'class'           => 'read',
-            'required_scopes' => [ 'read.woocommerce' ],
+            'required_scopes' => [ $rs . '.products' ],
             'dependency'      => $dep,
             'description'     => 'Get a WooCommerce product by ID.',
             'input_schema'    => [
@@ -152,7 +152,7 @@ class AICOM_Module_WooCommerce extends AICOM_Module_Base {
         // ── Categories ─────────────────────────────────────────────────────
         $this->register( 'wc.categories.list', [
             'class'           => 'read',
-            'required_scopes' => [ 'read.woocommerce' ],
+            'required_scopes' => [ $rs . '.products' ],
             'dependency'      => $dep,
             'description'     => 'List WooCommerce product categories.',
             'input_schema'    => [],
@@ -201,7 +201,7 @@ class AICOM_Module_WooCommerce extends AICOM_Module_Base {
         // ── Settings ───────────────────────────────────────────────────────
         $this->register( 'wc.settings.get', [
             'class'           => 'read',
-            'required_scopes' => [ 'read.woocommerce' ],
+            'required_scopes' => [ $rs . '.settings' ],
             'dependency'      => $dep,
             'description'     => 'Get a WooCommerce setting value (allowlist enforced).',
             'input_schema'    => [
@@ -231,8 +231,7 @@ class AICOM_Module_WooCommerce extends AICOM_Module_Base {
         $query = new WP_Query( [
             'post_type'      => 'product',
             'post_status'    => sanitize_key( $args['status'] ?? 'publish' ),
-            // per_page is what the schema says; posts_per_page is what this read before (kept working).
-            'posts_per_page' => max( 1, min( (int) ( $args['per_page'] ?? $args['posts_per_page'] ?? 20 ), 100 ) ),
+            'posts_per_page' => min( (int) ( $args['posts_per_page'] ?? 20 ), 100 ),
             'paged'          => max( 1, (int) ( $args['paged'] ?? 1 ) ),
             's'              => sanitize_text_field( $args['search'] ?? '' ),
         ] );
@@ -287,13 +286,7 @@ class AICOM_Module_WooCommerce extends AICOM_Module_Base {
         $id = $product->save();
 
         return $this->ok(
-            [
-                'id'       => $id,
-                'name'     => $name,
-                'status'   => $product->get_status(),
-                'edit_url' => get_edit_post_link( $id, 'raw' ),
-                'view_url' => get_permalink( $id ),
-            ],
+            [ 'id' => $id, 'name' => $name ],
             [ 'target_type' => 'product', 'target_id' => $id, 'summary' => [ 'created' => true ] ]
         );
     }
@@ -322,13 +315,7 @@ class AICOM_Module_WooCommerce extends AICOM_Module_Base {
         $product->save();
 
         return $this->ok(
-            [
-                'id'       => $id,
-                'updated'  => true,
-                'status'   => $product->get_status(),
-                'edit_url' => get_edit_post_link( $id, 'raw' ),
-                'view_url' => get_permalink( $id ),
-            ],
+            [ 'id' => $id, 'updated' => true ],
             [ 'target_type' => 'product', 'target_id' => $id ]
         );
     }
@@ -357,10 +344,8 @@ class AICOM_Module_WooCommerce extends AICOM_Module_Base {
             return $this->ok( [ 'dry_run' => true, 'would_restore_id' => $id ] );
         }
 
-        if ( ! $this->untrash_to_previous_status( $id ) ) {
-            return $this->err( 'WP_ERROR', 'Failed to restore product', 'error', 500 );
-        }
-        return $this->ok( [ 'id' => $id, 'restored' => true, 'status' => get_post_status( $id ) ], [ 'target_type' => 'product', 'target_id' => $id ] );
+        wp_untrash_post( $id );
+        return $this->ok( [ 'id' => $id, 'restored' => true ], [ 'target_type' => 'product', 'target_id' => $id ] );
     }
 
     public function handle_products_delete( array $args, array $key_record, bool $dry_run ): array {

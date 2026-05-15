@@ -16,77 +16,88 @@ if ( $edited ) {
     $edit_diff = $edit_diff_json ? json_decode( $edit_diff_json, true ) : [];
 }
 
-// ── Scope tree (single source of truth: AICOM_Auth::scope_tree) ────────────
-$scope_tree      = AICOM_Auth::scope_tree();
-$scope_tree_flat = AICOM_Auth::scope_flat();
-
-// Implications map for UI hints — when a manage.X checkbox is ticked, the
-// matching read.X row gets a small "included automatically" note rendered
-// underneath so users see the relationship.
-$scope_implications = AICOM_Auth::scope_implications();
-$scope_implied_by   = [];
-foreach ( $scope_implications as $write_scope => $implied_read ) {
-    $scope_implied_by[ $implied_read ][] = $write_scope;
-}
-$all_scope_keys  = AICOM_Auth::scope_slugs();
+// ── Scope tree ─────────────────────────────────────────────────────────────
+$scope_tree = [
+    __( 'WordPress Core', 'aicom' ) => [
+        'read.wp'           => [ __( 'Read posts, terms, meta, settings', 'aicom' ), 'low' ],
+        'write.wp.posts'    => [ __( 'Create & edit posts/pages',          'aicom' ), 'med' ],
+        'delete.wp.posts'   => [ __( 'Trash & delete posts',               'aicom' ), 'med' ],
+        'manage.meta'       => [ __( 'Post meta read/write',               'aicom' ), 'med' ],
+        'manage.taxonomies' => [ __( 'Categories, tags, taxonomies',       'aicom' ), 'med' ],
+        'manage.menus'      => [ __( 'Navigation menus',                   'aicom' ), 'med' ],
+    ],
+    __( 'Media & Files', 'aicom' ) => [
+        'manage.media' => [ __( 'Upload & manage media library',          'aicom' ), 'med' ],
+        'manage.files' => [ __( 'Direct file system access',              'aicom' ), 'high' ],
+        'manage.a11y'  => [ __( 'Accessibility audits & alt text fixes',  'aicom' ), 'med' ],
+    ],
+    __( 'Users & Roles', 'aicom' ) => [
+        'read.users'   => [ __( 'List & read user profiles',   'aicom' ), 'med' ],
+        'manage.users' => [ __( 'Create & update users',       'aicom' ), 'high' ],
+        'delete.users' => [ __( 'Delete users',                'aicom' ), 'high' ],
+        'manage.roles' => [ __( 'Manage roles & capabilities', 'aicom' ), 'high' ],
+    ],
+    __( 'Skills', 'aicom' ) => [
+        'read.skills'   => [ __( 'List, search and run Skills',                          'aicom' ), 'low'  ],
+        'manage.skills' => [ __( 'Create, update, archive and delete Skills',            'aicom' ), 'high' ],
+        'learn.skills'  => [ __( 'Suggest and propose Skill updates from sessions',      'aicom' ), 'med'  ],
+    ],
+    __( 'Site Configuration', 'aicom' ) => [
+        'manage.wordpress.settings' => [ __( 'WordPress options/settings',  'aicom' ), 'critical' ],
+        'manage.plugins'            => [ __( 'Plugin management & updates',  'aicom' ), 'critical' ],
+        'manage.backups'            => [ __( 'Backup & restore data',        'aicom' ), 'high' ],
+    ],
+    __( 'Integrations', 'aicom' ) => [
+        'manage.woocommerce.products' => [ __( 'WooCommerce products',     'aicom' ), 'med' ],
+        'manage.woocommerce.settings' => [ __( 'WooCommerce settings',     'aicom' ), 'high' ],
+        'manage.elementor'            => [ __( 'Elementor pages & widgets', 'aicom' ), 'med' ],
+        'manage.polylang'             => [ __( 'Polylang translations',     'aicom' ), 'med' ],
+        'manage.yoast'                => [ __( 'Yoast SEO fields',         'aicom' ), 'med' ],
+        'manage.clautron'             => [ __( 'Clautron blueprints',      'aicom' ), 'med' ],
+    ],
+];
+$scope_tree_flat = array_merge( ...array_values( $scope_tree ) );
+$all_scope_keys  = array_keys( $scope_tree_flat );
 
 // ── System presets ─────────────────────────────────────────────────────────
-$presets = AICOM_Admin::system_presets();
-
-// ── Working Hours helper ───────────────────────────────────────────────────
-// Renders the same field group in both Generate and Edit forms. Site uses the
-// short day labels from Safety; we mirror them here so the UI feels familiar.
-$day_labels = [
-    0 => __( 'Sun', 'aicom' ),
-    1 => __( 'Mon', 'aicom' ),
-    2 => __( 'Tue', 'aicom' ),
-    3 => __( 'Wed', 'aicom' ),
-    4 => __( 'Thu', 'aicom' ),
-    5 => __( 'Fri', 'aicom' ),
-    6 => __( 'Sat', 'aicom' ),
+$presets = [
+    'read-only' => [
+        'name'   => __( 'Read-only', 'aicom' ),
+        'scopes' => [ 'read.wp', 'read.users' ],
+        'risk'   => 'low',
+        'desc'   => __( 'Safe browsing only', 'aicom' ),
+    ],
+    'content-assistant' => [
+        'name'   => __( 'Content Assistant', 'aicom' ),
+        'scopes' => [ 'read.wp', 'write.wp.posts', 'manage.meta', 'manage.taxonomies' ],
+        'risk'   => 'med',
+        'desc'   => __( 'Write & publish content', 'aicom' ),
+    ],
+    'elementor-editor' => [
+        'name'   => __( 'Elementor Editor', 'aicom' ),
+        'scopes' => [ 'read.wp', 'write.wp.posts', 'manage.meta', 'manage.elementor', 'manage.media' ],
+        'risk'   => 'med',
+        'desc'   => __( 'Build Elementor pages', 'aicom' ),
+    ],
+    'woocommerce-catalog' => [
+        'name'   => __( 'WooCommerce Catalog', 'aicom' ),
+        'scopes' => [ 'read.wp', 'write.wp.posts', 'manage.meta', 'manage.woocommerce.products' ],
+        'risk'   => 'med',
+        'desc'   => __( 'Manage products', 'aicom' ),
+    ],
+    'site-maintenance' => [
+        'name'   => __( 'Site Maintenance', 'aicom' ),
+        'scopes' => [ 'read.wp', 'manage.plugins', 'manage.backups', 'manage.wordpress.settings' ],
+        'risk'   => 'high',
+        'desc'   => __( 'Updates, backups, settings', 'aicom' ),
+    ],
+    'full-admin' => [
+        'name'   => __( 'Full Admin', 'aicom' ),
+        'scopes' => $all_scope_keys,
+        'risk'   => 'critical',
+        'desc'   => __( 'All permissions', 'aicom' ),
+    ],
 ];
-$render_working_hours = function ( bool $enabled, array $days, string $start, string $end ) use ( $day_labels ) {
-    ?>
-    <div class="aicom-field-row aicom-wh-row<?php echo $enabled ? ' is-enabled' : ''; ?>">
-        <label class="aicom-field-label"><?php esc_html_e( 'Working Hours', 'aicom' ); ?><br><small><?php esc_html_e( 'Optional', 'aicom' ); ?></small></label>
-        <div class="aicom-field-control">
-            <label class="aicom-toggle-label">
-                <input type="checkbox" name="working_hours_enabled" value="1" class="aicom-wh-toggle" <?php checked( $enabled ); ?> />
-                <?php esc_html_e( 'Restrict this key to a daily time window', 'aicom' ); ?>
-            </label>
-            <div class="aicom-wh-fields" hidden style="margin-top:10px;padding:12px 14px;background:var(--aicom-bg);border:1px dashed var(--aicom-border);border-radius:6px">
-                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-                    <span class="aicom-field-desc" style="margin:0;font-weight:600;color:var(--aicom-text-md)"><?php esc_html_e( 'Days', 'aicom' ); ?></span>
-                    <?php foreach ( $day_labels as $d_num => $d_label ) : ?>
-                        <label style="display:inline-flex;align-items:center;gap:4px;font-size:0.85em;cursor:pointer;padding:2px 6px;border-radius:4px;background:var(--aicom-surface);border:1px solid var(--aicom-border)">
-                            <input type="checkbox" name="working_hours_days[]" value="<?php echo (int) $d_num; ?>"
-                                <?php checked( in_array( $d_num, $days, true ) ); ?> />
-                            <span><?php echo esc_html( $d_label ); ?></span>
-                        </label>
-                    <?php endforeach; ?>
-                </div>
-                <div style="display:flex;align-items:center;gap:10px">
-                    <span class="aicom-field-desc" style="margin:0;font-weight:600;color:var(--aicom-text-md)"><?php esc_html_e( 'From', 'aicom' ); ?></span>
-                    <input type="time" name="working_hours_start" value="<?php echo esc_attr( $start ); ?>"
-                           style="font-size:0.88em;padding:5px 8px;border:1px solid var(--aicom-border);border-radius:4px" />
-                    <span class="aicom-field-desc" style="margin:0;color:var(--aicom-text-sm)"><?php esc_html_e( 'to', 'aicom' ); ?></span>
-                    <input type="time" name="working_hours_end" value="<?php echo esc_attr( $end ); ?>"
-                           style="font-size:0.88em;padding:5px 8px;border:1px solid var(--aicom-border);border-radius:4px" />
-                </div>
-            </div>
-            <p class="aicom-field-desc">
-                <?php
-                printf(
-                    /* translators: %s = site timezone */
-                    esc_html__( 'Requests outside this window return 403. Site timezone: %s', 'aicom' ),
-                    esc_html( wp_timezone_string() )
-                );
-                ?>
-            </p>
-        </div>
-    </div>
-    <?php
-};
 
 // ── Custom presets from DB ─────────────────────────────────────────────────
 $custom_presets = $wpdb->get_results(
@@ -117,7 +128,7 @@ $keys = $wpdb->get_results(
 
     <!-- Page header -->
     <div class="aicom-page-header">
-        <h1><?php esc_html_e( 'Manage API Keys', 'aicom' ); ?></h1>
+        <h1><?php esc_html_e( 'API Keys', 'aicom' ); ?></h1>
         <p class="aicom-page-desc"><?php esc_html_e( 'Generate and manage API keys that grant AI agents access to your site via MCP.', 'aicom' ); ?></p>
     </div>
 
@@ -139,12 +150,6 @@ $keys = $wpdb->get_results(
                                 ? ''
                                 : implode( "\n", $edit_restrictions['ip_allowlist'] ?? [] );
     $edit_dry_run         = ! empty( $edit_restrictions['dry_run_only'] );
-    $edit_compact_tools   = ! empty( $edit_restrictions['compact_tools'] );
-    $edit_wh              = $edit_restrictions['working_hours'] ?? [];
-    $edit_wh_enabled      = ! empty( $edit_wh['enabled'] );
-    $edit_wh_days         = array_map( 'intval', $edit_wh['days'] ?? [ 1, 2, 3, 4, 5 ] );
-    $edit_wh_start        = $edit_wh['start'] ?? '09:00';
-    $edit_wh_end          = $edit_wh['end']   ?? '18:00';
     $edit_post_types   = implode( "\n", $edit_restrictions['post_types'] ?? [] );
     $edit_taxonomies   = implode( "\n", $edit_restrictions['taxonomies'] ?? [] );
     $edit_meta_keys    = implode( "\n", $edit_restrictions['meta_keys']  ?? [] );
@@ -173,7 +178,7 @@ $keys = $wpdb->get_results(
                     <!-- Scopes -->
                     <div class="aicom-field-row">
                         <label class="aicom-field-label">
-                            <span class="aicom-term" tabindex="0" data-define="<?php esc_attr_e( 'Permissions you give your agent — what it can read or change. Pick narrow for safety, broad for power.', 'aicom' ); ?>"><?php esc_html_e( 'Scopes', 'aicom' ); ?></span>
+                            <?php esc_html_e( 'Scopes', 'aicom' ); ?>
                             <small><?php esc_html_e( 'Permissions for this key', 'aicom' ); ?></small>
                         </label>
                         <div class="aicom-field-control">
@@ -188,11 +193,8 @@ $keys = $wpdb->get_results(
                                         <span class="aicom-tree-group-count"></span>
                                     </div>
                                     <div class="aicom-tree-group-body">
-                                    <?php foreach ( $scopes as $scope_key => $scope_data ) : [ $scope_label, $scope_risk ] = $scope_data; $scope_desc = $scope_data[2] ?? ''; ?>
-                                        <label class="aicom-tree-scope-row"
-                                               data-scope="<?php echo esc_attr( $scope_key ); ?>"
-                                               <?php if ( $scope_desc ) : ?>title="<?php echo esc_attr( $scope_desc ); ?>"<?php endif; ?>
-                                               <?php if ( isset( $scope_implications[ $scope_key ] ) ) : ?>data-implies="<?php echo esc_attr( $scope_implications[ $scope_key ] ); ?>"<?php endif; ?>>
+                                    <?php foreach ( $scopes as $scope_key => [ $scope_label, $scope_risk ] ) : ?>
+                                        <label class="aicom-tree-scope-row" data-scope="<?php echo esc_attr( $scope_key ); ?>">
                                             <input type="checkbox" name="scopes[]"
                                                    value="<?php echo esc_attr( $scope_key ); ?>"
                                                    class="aicom-scope-cb"
@@ -200,11 +202,6 @@ $keys = $wpdb->get_results(
                                             <span class="aicom-tree-scope-label"><?php echo esc_html( $scope_label ); ?></span>
                                             <code class="aicom-tree-scope-code"><?php echo esc_html( $scope_key ); ?></code>
                                             <span class="aicom-risk-badge aicom-risk-<?php echo esc_attr( $scope_risk ); ?>"><?php echo esc_html( strtoupper( $scope_risk ) ); ?></span>
-                                            <?php if ( isset( $scope_implied_by[ $scope_key ] ) ) : ?>
-                                                <span class="aicom-scope-implied-hint" data-implied-by="<?php echo esc_attr( implode( ',', $scope_implied_by[ $scope_key ] ) ); ?>" hidden>
-                                                    <?php esc_html_e( '(included automatically when the matching manage scope is ticked)', 'aicom' ); ?>
-                                                </span>
-                                            <?php endif; ?>
                                         </label>
                                     <?php endforeach; ?>
                                     </div>
@@ -339,8 +336,6 @@ $keys = $wpdb->get_results(
                         </div>
                     </div>
 
-                    <?php $render_working_hours( $edit_wh_enabled, $edit_wh_days, $edit_wh_start, $edit_wh_end ); ?>
-
                     <!-- Dry-run -->
                     <div class="aicom-field-row">
                         <label class="aicom-field-label"><?php esc_html_e( 'Dry-Run Only', 'aicom' ); ?></label>
@@ -348,17 +343,6 @@ $keys = $wpdb->get_results(
                             <label class="aicom-toggle-label">
                                 <input type="checkbox" name="dry_run_only" value="1" <?php checked( $edit_dry_run ); ?> />
                                 <?php esc_html_e( 'Force all write operations to dry-run mode for this key', 'aicom' ); ?>
-                            </label>
-                        </div>
-                    </div>
-
-                    <!-- Compact tool list -->
-                    <div class="aicom-field-row">
-                        <label class="aicom-field-label"><?php esc_html_e( 'Compact Tool List', 'aicom' ); ?></label>
-                        <div class="aicom-field-control">
-                            <label class="aicom-toggle-label">
-                                <input type="checkbox" name="compact_tools" value="1" <?php checked( $edit_compact_tools ); ?> />
-                                <?php esc_html_e( 'Shrink tools/list for small/local models: every tool drops its parameter descriptions (names/types/required always stay). Full details for any one tool are still one tools/describe call away. Leave off for capable models.', 'aicom' ); ?>
                             </label>
                         </div>
                     </div>
@@ -436,11 +420,9 @@ $keys = $wpdb->get_results(
     <div class="aicom-tab-bar" id="aicom-tab-bar" data-default="<?php echo esc_attr( $default_tab ); ?>">
         <button type="button" class="aicom-tab-btn" data-tab="generate"><?php esc_html_e( 'Generate New Key', 'aicom' ); ?></button>
         <button type="button" class="aicom-tab-btn" data-tab="connection"><?php esc_html_e( 'Connection Info', 'aicom' ); ?></button>
-        <?php if ( $key_count > 0 ) : ?>
         <button type="button" class="aicom-tab-btn" data-tab="keys">
-            <?php esc_html_e( 'Existing Keys', 'aicom' ); ?><span class="aicom-tab-badge"><?php echo (int) $key_count; ?></span>
+            <?php esc_html_e( 'Existing Keys', 'aicom' ); ?><?php if ( $key_count ) : ?><span class="aicom-tab-badge"><?php echo $key_count; ?></span><?php endif; ?>
         </button>
-        <?php endif; ?>
     </div>
 
     <!-- ══ Tab: Generate New Key ══════════════════════════════════════════ -->
@@ -473,11 +455,10 @@ $keys = $wpdb->get_results(
                                 <small><?php esc_html_e( 'Start from a template', 'aicom' ); ?></small>
                             </label>
                             <div class="aicom-field-control">
-                                <?php $default_preset = 'content-assistant'; $default_scopes = $presets[ $default_preset ]['scopes'] ?? []; ?>
                                 <div class="aicom-preset-grid" id="aicom-preset-grid">
                                     <?php foreach ( $presets as $slug => $p ) : ?>
                                     <button type="button"
-                                            class="aicom-preset-card aicom-preset-risk-<?php echo esc_attr( $p['risk'] ); ?><?php echo $slug === $default_preset ? ' is-active' : ''; ?>"
+                                            class="aicom-preset-card aicom-preset-risk-<?php echo esc_attr( $p['risk'] ); ?>"
                                             data-preset="<?php echo esc_attr( $slug ); ?>"
                                             data-scopes="<?php echo esc_attr( wp_json_encode( $p['scopes'] ) ); ?>">
                                         <span class="aicom-preset-name"><?php echo esc_html( $p['name'] ); ?></span>
@@ -513,7 +494,7 @@ $keys = $wpdb->get_results(
                                     <?php endforeach; ?>
 
                                     <button type="button"
-                                            class="aicom-preset-card aicom-preset-custom"
+                                            class="aicom-preset-card aicom-preset-custom is-active"
                                             data-preset="custom" data-scopes="[]">
                                         <span class="aicom-preset-name"><?php esc_html_e( 'Custom', 'aicom' ); ?></span>
                                         <span class="aicom-preset-desc"><?php esc_html_e( 'Pick scopes manually', 'aicom' ); ?></span>
@@ -529,7 +510,6 @@ $keys = $wpdb->get_results(
                                 <small><?php esc_html_e( 'Permissions for this key', 'aicom' ); ?></small>
                             </label>
                             <div class="aicom-field-control">
-                                <p class="aicom-scope-hint" id="aicom-scope-hint"><?php esc_html_e( 'Scopes are set by the preset above. Tick a checkbox to switch to Custom and edit manually.', 'aicom' ); ?></p>
                                 <input type="text" id="aicom-scope-search" class="regular-text aicom-scope-search"
                                        placeholder="<?php esc_attr_e( 'Search scopes…', 'aicom' ); ?>" autocomplete="off" />
                                 <div id="aicom-scope-tree">
@@ -541,23 +521,14 @@ $keys = $wpdb->get_results(
                                             <span class="aicom-tree-group-count"></span>
                                         </div>
                                         <div class="aicom-tree-group-body">
-                                        <?php foreach ( $scopes as $scope_key => $scope_data ) : [ $scope_label, $scope_risk ] = $scope_data; $scope_desc = $scope_data[2] ?? ''; ?>
-                                            <label class="aicom-tree-scope-row"
-                                                   data-scope="<?php echo esc_attr( $scope_key ); ?>"
-                                                   <?php if ( $scope_desc ) : ?>title="<?php echo esc_attr( $scope_desc ); ?>"<?php endif; ?>
-                                                   <?php if ( isset( $scope_implications[ $scope_key ] ) ) : ?>data-implies="<?php echo esc_attr( $scope_implications[ $scope_key ] ); ?>"<?php endif; ?>>
+                                        <?php foreach ( $scopes as $scope_key => [ $scope_label, $scope_risk ] ) : ?>
+                                            <label class="aicom-tree-scope-row" data-scope="<?php echo esc_attr( $scope_key ); ?>">
                                                 <input type="checkbox" name="scopes[]"
                                                        value="<?php echo esc_attr( $scope_key ); ?>"
-                                                       class="aicom-scope-cb"
-                                                       <?php checked( in_array( $scope_key, $default_scopes, true ) ); ?> />
+                                                       class="aicom-scope-cb" />
                                                 <span class="aicom-tree-scope-label"><?php echo esc_html( $scope_label ); ?></span>
                                                 <code class="aicom-tree-scope-code"><?php echo esc_html( $scope_key ); ?></code>
                                                 <span class="aicom-risk-badge aicom-risk-<?php echo esc_attr( $scope_risk ); ?>"><?php echo esc_html( strtoupper( $scope_risk ) ); ?></span>
-                                                <?php if ( isset( $scope_implied_by[ $scope_key ] ) ) : ?>
-                                                    <span class="aicom-scope-implied-hint" data-implied-by="<?php echo esc_attr( implode( ',', $scope_implied_by[ $scope_key ] ) ); ?>" hidden>
-                                                        <?php esc_html_e( '(included automatically when the matching manage scope is ticked)', 'aicom' ); ?>
-                                                    </span>
-                                                <?php endif; ?>
                                             </label>
                                         <?php endforeach; ?>
                                         </div>
@@ -576,25 +547,19 @@ $keys = $wpdb->get_results(
                             </div>
                         </div>
 
-                        <details class="aicom-advanced">
-                            <summary>
-                                <span><?php esc_html_e( 'Advanced options', 'aicom' ); ?></span>
-                                <span class="aicom-advanced-hint"><?php esc_html_e( 'IP locks, working hours, dry-run, expiry…', 'aicom' ); ?></span>
-                            </summary>
-
-                            <!-- IP Allowlist -->
-                            <div class="aicom-field-row">
-                                <label class="aicom-field-label" for="aicom-ip-allowlist">
-                                    <?php esc_html_e( 'IP Allowlist', 'aicom' ); ?>
-                                    <small><?php esc_html_e( 'Optional', 'aicom' ); ?></small>
-                                </label>
-                                <div class="aicom-field-control">
-                                    <textarea name="ip_allowlist" id="aicom-ip-allowlist" rows="3"
-                                              style="width:100%;max-width:420px;font-family:monospace;font-size:0.85em"
-                                              placeholder="<?php esc_attr_e( 'One IP or CIDR per line. Leave empty to allow all.', 'aicom' ); ?>"></textarea>
-                                    <p class="aicom-field-desc"><?php esc_html_e( 'e.g. 203.0.113.5 or 192.168.1.0/24', 'aicom' ); ?></p>
-                                </div>
+                        <!-- IP Allowlist -->
+                        <div class="aicom-field-row">
+                            <label class="aicom-field-label" for="aicom-ip-allowlist">
+                                <?php esc_html_e( 'IP Allowlist', 'aicom' ); ?>
+                                <small><?php esc_html_e( 'Optional', 'aicom' ); ?></small>
+                            </label>
+                            <div class="aicom-field-control">
+                                <textarea name="ip_allowlist" id="aicom-ip-allowlist" rows="3"
+                                          style="width:100%;max-width:420px;font-family:monospace;font-size:0.85em"
+                                          placeholder="<?php esc_attr_e( 'One IP or CIDR per line. Leave empty to allow all.', 'aicom' ); ?>"></textarea>
+                                <p class="aicom-field-desc"><?php esc_html_e( 'e.g. 203.0.113.5 or 192.168.1.0/24', 'aicom' ); ?></p>
                             </div>
+                        </div>
 
                         <!-- IP Auto-Lock -->
                         <div class="aicom-field-row">
@@ -675,8 +640,6 @@ $keys = $wpdb->get_results(
                             </div>
                         </div>
 
-                        <?php $render_working_hours( false, [ 1, 2, 3, 4, 5 ], '09:00', '18:00' ); ?>
-
                         <!-- Dry-run -->
                         <div class="aicom-field-row">
                             <label class="aicom-field-label"><?php esc_html_e( 'Dry-Run Only', 'aicom' ); ?></label>
@@ -684,17 +647,6 @@ $keys = $wpdb->get_results(
                                 <label class="aicom-toggle-label">
                                     <input type="checkbox" name="dry_run_only" value="1" />
                                     <?php esc_html_e( 'Force all write operations to dry-run mode for this key', 'aicom' ); ?>
-                                </label>
-                            </div>
-                        </div>
-
-                        <!-- Compact tool list -->
-                        <div class="aicom-field-row">
-                            <label class="aicom-field-label"><?php esc_html_e( 'Compact Tool List', 'aicom' ); ?></label>
-                            <div class="aicom-field-control">
-                                <label class="aicom-toggle-label">
-                                    <input type="checkbox" name="compact_tools" value="1" />
-                                    <?php esc_html_e( 'Shrink tools/list for small/local models: parameter schemas are omitted (call tools/search or tools/describe to fetch them on demand). Leave off for capable models.', 'aicom' ); ?>
                                 </label>
                             </div>
                         </div>
@@ -711,8 +663,6 @@ $keys = $wpdb->get_results(
                                 <p class="aicom-field-desc"><?php esc_html_e( 'Key stops working automatically on this date.', 'aicom' ); ?></p>
                             </div>
                         </div>
-
-                        </details>
 
                     </div><!-- /.aicom-form -->
 
@@ -801,13 +751,13 @@ $keys = $wpdb->get_results(
                         $row_ip_bound_ip  = $row_ip_lock && $row_ip_bound_at && ! empty( $row_restrictions['ip_allowlist'] )
                                                 ? $row_restrictions['ip_allowlist'][0]
                                                 : null;
-                        $status_classes = [
+                        $status_class = match( $key['status'] ) {
                             'active'    => 'aicom-status-active',
                             'suspended' => 'aicom-status-suspended',
                             'expired'   => 'aicom-status-expired',
                             'archived'  => 'aicom-status-archived',
-                        ];
-                        $status_class = $status_classes[ $key['status'] ] ?? 'aicom-status-revoked';
+                            default     => 'aicom-status-revoked',
+                        };
                     ?>
                         <tr>
                             <td><span class="aicom-key-label"><?php echo esc_html( $key['label'] ); ?></span></td>
@@ -952,19 +902,6 @@ $keys = $wpdb->get_results(
             </div>
         </div>
     </div><!-- #aicom-tab-keys -->
-
-    <script>
-    // Working Hours: show days/hours panel only when the toggle is checked.
-    (function () {
-        document.querySelectorAll('.aicom-wh-toggle').forEach(function (cb) {
-            var fields = cb.closest('.aicom-field-control').querySelector('.aicom-wh-fields');
-            if (!fields) return;
-            var sync = function () { fields.hidden = ! cb.checked; };
-            sync();
-            cb.addEventListener('change', sync);
-        });
-    })();
-    </script>
 
 <?php include AICOM_DIR . 'admin/partials/layout-bottom.php'; ?>
 <?php

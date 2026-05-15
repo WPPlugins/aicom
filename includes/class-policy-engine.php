@@ -16,9 +16,9 @@ class AICOM_Policy_Engine {
             case 'hard_locked':
                 return [ 'public' ];
             case 'soft_locked':
-                return AICOM_Tool_Registry::READ_ONLY_CLASSES;
+                return [ 'public', 'discovery', 'read' ];
             default:
-                return AICOM_Tool_Registry::ALL_CLASSES;
+                return [ 'public', 'discovery', 'read', 'write', 'destructive', 'admin_sensitive' ];
         }
     }
 
@@ -95,18 +95,6 @@ class AICOM_Policy_Engine {
     public static function is_dry_run_only( array $key_record ): bool {
         $r = self::restrictions( $key_record );
         return ! empty( $r['dry_run_only'] );
-    }
-
-    /**
-     * When true, tools/list omits parameter schemas for this key (full
-     * details still available on demand via tools/search / tools/describe).
-     * For small/local models that get overwhelmed or blow their context on
-     * a full ~100-tool schema dump; opt-in per key so capable models keep
-     * seeing everything up front, unchanged.
-     */
-    public static function compact_tools( array $key_record ): bool {
-        $r = self::restrictions( $key_record );
-        return ! empty( $r['compact_tools'] );
     }
 
     // ── Private Helpers ───────────────────────────────────────────────────

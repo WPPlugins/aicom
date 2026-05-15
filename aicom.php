@@ -3,7 +3,7 @@
  * Plugin Name:       AICOM - AI Commander
  * Plugin URI:        https://wordpress.org/plugins/aicom/
  * Description:       Use your AI subscription to manage WordPress: create Elementor pages, update content, automate tasks, and stay fully in control.
- * Version:           3.25.0
+ * Version:           3.6.1
  * Author:            dudaster
  * Author URI:        https://profiles.wordpress.org/dudaster/
  * License:           GPL-2.0-or-later
@@ -12,38 +12,15 @@
  * Domain Path:       /languages
  * Requires PHP:      7.4
  * Requires at least: 6.0
- * Tested up to:      7.1
+ * Tested up to:      6.9
  */
 
 defined( 'ABSPATH' ) || exit;
 
 // ── Constants ──────────────────────────────────────────────────────────────
-define( 'AICOM_VERSION', '3.25.0' );
+define( 'AICOM_VERSION', '3.5.0' );
 define( 'AICOM_DIR',     plugin_dir_path( __FILE__ ) );
 define( 'AICOM_URL',     plugin_dir_url( __FILE__ ) );
-
-// ── PHP 8.0 string-function polyfills ────────────────────────────────────────
-// "Requires PHP: 7.4" above is a real, tested floor (a real user's host is on
-// PHP 7.4) — str_contains()/str_starts_with()/str_ends_with() are PHP 8.0+
-// builtins with no bundled equivalent before that, so any use of them
-// anywhere in the plugin is a straight fatal (undefined function) on 7.x,
-// not a graceful degradation. Defined once, guarded, so individual call
-// sites can keep using the readable native names.
-if ( ! function_exists( 'str_contains' ) ) {
-    function str_contains( string $haystack, string $needle ): bool {
-        return $needle === '' || strpos( $haystack, $needle ) !== false;
-    }
-}
-if ( ! function_exists( 'str_starts_with' ) ) {
-    function str_starts_with( string $haystack, string $needle ): bool {
-        return $needle === '' || strncmp( $haystack, $needle, strlen( $needle ) ) === 0;
-    }
-}
-if ( ! function_exists( 'str_ends_with' ) ) {
-    function str_ends_with( string $haystack, string $needle ): bool {
-        return $needle === '' || substr( $haystack, -strlen( $needle ) ) === $needle;
-    }
-}
 
 // ── Autoloader ─────────────────────────────────────────────────────────────
 spl_autoload_register( function ( string $class ): void {
@@ -92,25 +69,12 @@ register_activation_hook( __FILE__, function (): void {
     if ( ! wp_next_scheduled( 'aicom_cleanup_backups' ) ) {
         wp_schedule_event( time(), 'daily', 'aicom_cleanup_backups' );
     }
-    if ( ! wp_next_scheduled( 'aicom_hub_sync' ) ) {
-        wp_schedule_event( time(), 'hourly', 'aicom_hub_sync' );
-    }
-    if ( ! wp_next_scheduled( 'aicom_hub_nonce_gc' ) ) {
-        wp_schedule_event( time(), 'daily', 'aicom_hub_nonce_gc' );
-    }
-    if ( ! wp_next_scheduled( 'aicom_idempotency_gc' ) ) {
-        wp_schedule_event( time(), 'daily', 'aicom_idempotency_gc' );
-    }
 } );
 
 // ── Deactivation Hook ──────────────────────────────────────────────────────
 register_deactivation_hook( __FILE__, function (): void {
     wp_clear_scheduled_hook( 'aicom_expire_keys' );
     wp_clear_scheduled_hook( 'aicom_cleanup_backups' );
-    wp_clear_scheduled_hook( 'aicom_hub_sync' );
-    wp_clear_scheduled_hook( 'aicom_hub_nonce_gc' );
-    wp_clear_scheduled_hook( 'aicom_idempotency_gc' );
-    AICOM_Base::unschedule_all();
 } );
 
 // ── Auto-migrate on version mismatch (e.g. plugin update without deactivate/activate) ─
@@ -127,75 +91,6 @@ add_action( 'plugins_loaded', function (): void {
 
 add_action( 'plugins_loaded', 'aicom_boot', 5 );
 
-// AICOM-only mode (off by default): closes Application Passwords, XML-RPC, and
-// REST writes signed in from outside the site (JWT, OAuth, Basic Auth plugins)
-// so AI agents can only modify the site through AICOM. Visitors aren't affected.
-// Registered on plugins_loaded so the xmlrpc_methods filter is in place before
-// wp_xmlrpc_server applies it during set_callbacks().
-add_action( 'plugins_loaded', [ 'AICOM_Lockdown', 'bootstrap' ], 1 );
-// "Disable XML-RPC" on its own (Safety page / wp.security.xmlrpc.set / AICOMBase fix for SEC-EXP-003).
-add_action( 'plugins_loaded', [ 'AICOM_Xmlrpc', 'bootstrap' ], 1 );
-
-// ── HTTP response reliability ────────────────────────────────────────────
-// $aicom_dispatching is true only while we are actually inside one of our own
-// HTTP entry points (aicom_safe_dispatch() below) — the shutdown guard uses it
-// so a fatal in a completely unrelated page load is never mistaken for ours.
-$GLOBALS['aicom_dispatching'] = false;
-
-/**
- * Call AICOM_Tool_Router::dispatch() with an output-buffer guard so a stray
- * PHP notice/warning from another active plugin (this install runs Elementor,
- * WooCommerce, Yoast, ACF alongside AICOM) can never corrupt the JSON body —
- * a corrupted body reads to a client as a hang, not a clean error. Every real
- * HTTP entry point below calls this instead of AICOM_Tool_Router::dispatch()
- * directly. See the shutdown handler below for the true-PHP-fatal case, which
- * this buffer alone cannot catch.
- */
-function aicom_safe_dispatch( string $body, string $protocol_version_header = '' ): array {
-    $GLOBALS['aicom_dispatching'] = true;
-
-    ob_start();
-    $result = AICOM_Tool_Router::dispatch( $body, $protocol_version_header );
-    $stray  = ob_get_clean();
-
-    if ( $stray !== '' && $stray !== false ) {
-        // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- deliberate diagnostic, not left-over debug code
-        error_log( 'AICOM: discarded stray output during MCP dispatch: ' . substr( $stray, 0, 500 ) );
-    }
-
-    $GLOBALS['aicom_dispatching'] = false;
-    return $result;
-}
-
-// A true PHP fatal (not a catchable Throwable — parse error, memory exhaustion)
-// inside dispatch() stops execution before aicom_safe_dispatch() ever reaches
-// its own ob_get_clean(), and PHP's default shutdown behavior would flush
-// whatever partial/HTML content was buffered with a 200 status. This is the
-// actual fix for "malformed body causes client hang" — the buffer above only
-// catches non-fatal stray output. Infra-level timeouts (PHP-FPM
-// request_terminate_timeout, nginx/Apache) are out of reach here and remain a
-// deployment-config concern.
-register_shutdown_function( function (): void {
-    if ( empty( $GLOBALS['aicom_dispatching'] ) || headers_sent() ) {
-        return;
-    }
-    $error = error_get_last();
-    if ( ! $error || ! in_array( $error['type'], [ E_ERROR, E_PARSE, E_COMPILE_ERROR ], true ) ) {
-        return;
-    }
-    while ( ob_get_level() > 0 ) {
-        ob_end_clean();
-    }
-    header( 'Content-Type: application/json; charset=utf-8' );
-    $body = [
-        'jsonrpc' => '2.0',
-        'error'   => [ 'code' => -32603, 'message' => 'Internal server error', 'data' => [ 'code' => 'INTERNAL_ERROR' ] ],
-    ];
-    // wp_json_encode() may not be available if the fatal happened before WP
-    // finished loading — fall back to the native encoder for this last resort.
-    echo function_exists( 'wp_json_encode' ) ? wp_json_encode( $body ) : json_encode( $body );
-} );
-
 function aicom_boot(): void {
     // Fallback: schedule cron if plugin was already active before this version
     if ( ! wp_next_scheduled( 'aicom_expire_keys' ) ) {
@@ -204,22 +99,8 @@ function aicom_boot(): void {
     if ( ! wp_next_scheduled( 'aicom_cleanup_backups' ) ) {
         wp_schedule_event( time(), 'daily', 'aicom_cleanup_backups' );
     }
-    if ( ! wp_next_scheduled( 'aicom_hub_sync' ) ) {
-        wp_schedule_event( time(), 'hourly', 'aicom_hub_sync' );
-    }
-    if ( ! wp_next_scheduled( 'aicom_hub_nonce_gc' ) ) {
-        wp_schedule_event( time(), 'daily', 'aicom_hub_nonce_gc' );
-    }
-    if ( ! wp_next_scheduled( 'aicom_idempotency_gc' ) ) {
-        wp_schedule_event( time(), 'daily', 'aicom_idempotency_gc' );
-    }
-    add_action( 'aicom_expire_keys',      function() { AICOM_Sessions::close_stale( 2 ); } );
-    add_action( 'aicom_cleanup_backups',  [ 'AICOM_Admin', 'run_backup_cleanup' ] );
-    add_action( 'aicom_hub_sync',         [ 'AICOM_Hub_Channel', 'cron_push_all' ] );
-    add_action( 'aicom_hub_nonce_gc',     [ 'AICOM_Hub_Pairing', 'gc_nonces' ] );
-    add_action( 'aicom_idempotency_gc',   [ 'AICOM_Idempotency', 'gc' ] );
-    // ── AICOMBase connector (inert until an admin connects the site) ───────
-    AICOM_Base::register();
+    add_action( 'aicom_expire_keys',     function() { AICOM_Sessions::close_stale( 2 ); } );
+    add_action( 'aicom_cleanup_backups', [ 'AICOM_Admin', 'run_backup_cleanup' ] );
     // ── Register all module tools ──────────────────────────────────────────
     $modules = [
         new AICOM_Module_Session(),
@@ -230,10 +111,6 @@ function aicom_boot(): void {
         new AICOM_Module_Backup(),
         new AICOM_Module_A11y(),
         new AICOM_Module_Skills(),
-        // Publishes plugins' WordPress Abilities as tools (namespaces opted in
-        // via aicom_ability_namespaces). Runs at init, after every module above,
-        // so it can take over a legacy module's tools for the same namespace.
-        new AICOM_Module_Abilities(),
     ];
 
     // Conditional modules (only instantiate if dependency is active)
@@ -255,12 +132,6 @@ function aicom_boot(): void {
     if ( AICOM_Module_Detector::is_yoast_active() ) {
         $modules[] = new AICOM_Module_Yoast();
     }
-    if ( AICOM_Module_Detector::is_seopress_active() ) {
-        $modules[] = new AICOM_Module_SEOPress();
-    }
-    if ( AICOM_Module_Detector::is_wpml_active() ) {
-        $modules[] = new AICOM_Module_WPML();
-    }
 
     foreach ( $modules as $module ) {
         $module->register_tools();
@@ -269,7 +140,6 @@ function aicom_boot(): void {
     // ── Admin ──────────────────────────────────────────────────────────────
     if ( is_admin() ) {
         new AICOM_Admin();
-        new AICOM_Dudee_Lite();
     }
 
     // ── Admin Bar (fires on both admin and frontend for logged-in admins) ──
@@ -292,30 +162,6 @@ function aicom_boot(): void {
             'ajaxUrl' => admin_url( 'admin-ajax.php' ),
         ] );
     } );
-
-    // ── Bypass WP JSON validation for /mcp ────────────────────────────────
-    // WP_REST_Server validates Content-Type: application/json bodies before
-    // calling our callback. Malformed JSON (e.g. from weak local models that
-    // mis-escape content) would produce an opaque rest_invalid_json error
-    // instead of our MCP-formatted error. We intercept the route here so our
-    // router handles the raw body directly and returns a proper MCP error.
-    add_filter( 'rest_pre_dispatch', function ( $result, $server, $request ) {
-        $route = $request->get_route();
-        if ( $route !== '/aicom/v1/mcp' ) {
-            return $result;
-        }
-        if ( $request->get_method() === 'GET' ) {
-            return new WP_REST_Response( [
-                'ok'      => true,
-                'server'  => 'AICOM - AI Commander',
-                'version' => AICOM_VERSION,
-                'lock'    => AICOM_Lock_Manager::get_state(),
-            ] );
-        }
-        $body   = $request->get_body();
-        $data   = aicom_safe_dispatch( $body ?: '{}', (string) $request->get_header( 'MCP-Protocol-Version' ) );
-        return new WP_REST_Response( $data, 200 );
-    }, 10, 3 );
 
     // ── REST Endpoints ─────────────────────────────────────────────────────
     add_action( 'rest_api_init', function (): void {
@@ -345,12 +191,6 @@ function aicom_boot(): void {
                 'tool' => [ 'required' => true, 'sanitize_callback' => 'sanitize_text_field' ],
             ],
         ] );
-
-        // Hub ↔ Local management channel (PRD §16) — /pair and /management.
-        AICOM_Hub_Channel::register_routes();
-
-        // AICOMBase wake ping (PROTOCOL §11) — /wake.
-        AICOM_Base_Wake::register_routes();
     } );
 
     // ── Fallback Endpoint (/index.php?aicom=1) ─────────────────────────
@@ -361,9 +201,8 @@ function aicom_boot(): void {
                 wp_send_json( [ 'ok' => true, 'server' => 'AICOM - AI Commander', 'version' => AICOM_VERSION ] );
             }
 
-            $body             = file_get_contents( 'php://input' );
-            $header_protocol  = isset( $_SERVER['HTTP_MCP_PROTOCOL_VERSION'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_MCP_PROTOCOL_VERSION'] ) ) : '';
-            $result           = aicom_safe_dispatch( $body ?: '{}', $header_protocol );
+            $body   = file_get_contents( 'php://input' );
+            $result = AICOM_Tool_Router::dispatch( $body ?: '{}' );
 
             wp_send_json( $result );
         }
@@ -385,7 +224,7 @@ function aicom_rest_handler( WP_REST_Request $request ): WP_REST_Response {
 
     // POST = MCP dispatch
     $body   = $request->get_body();
-    $result = aicom_safe_dispatch( $body ?: '{}', (string) $request->get_header( 'MCP-Protocol-Version' ) );
+    $result = AICOM_Tool_Router::dispatch( $body ?: '{}' );
 
     $http_status = isset( $result['error'] ) ? ( $result['error']['http_status'] ?? 400 ) : 200;
     unset( $result['error']['http_status'] );
@@ -411,6 +250,6 @@ function aicom_tool_handler( WP_REST_Request $request ): WP_REST_Response {
         'id'      => 1,
     ] );
 
-    $result = aicom_safe_dispatch( $body, (string) $request->get_header( 'MCP-Protocol-Version' ) );
+    $result = AICOM_Tool_Router::dispatch( $body );
     return new WP_REST_Response( $result, 200 );
 }
