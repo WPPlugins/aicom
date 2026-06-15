@@ -3,7 +3,7 @@ Contributors: dudaster
 Tags: mcp, ai, automation, rest-api, ai-agent
 Requires at least: 6.0
 Tested up to: 7.0
-Stable tag: 3.8.6
+Stable tag: 3.8.7
 Requires PHP: 7.4
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -178,6 +178,12 @@ Yes. Each API key has an optional IP allowlist. If set, requests from any other 
 6. **Backups** — Overview of all post and term snapshots created before AI agent edits: total count, storage used, activity by period, and auto-cleanup status. The Backup Snapshots tab lists every snapshot with its session, tool class, and a one-click restore button.
 
 == Changelog ==
+
+= 3.8.7 =
+
+* New `aicom.recipes` tool: returns step-by-step recipes for 24 common WordPress tasks (posts, media, WooCommerce, Elementor, Polylang, Yoast, Clautron, Skills, A11y and more), automatically filtered to what the connected API key can actually execute based on its scopes and active plugins. Weaker local AI models no longer need to guess tool names or call order.
+* Improved `initialize` instructions: ultra-compact 3-step guide with the exact JSON-RPC payload for `tools/list`, a pointer to `aicom.recipes`, and a quick error code reference — readable by any MCP client at connection time.
+* `TOOL_NOT_FOUND` errors now include fuzzy-match suggestions: typing `wp.post.create` returns "Did you mean: wp.posts.create?" instead of a bare error.
 
 = 3.8.6 =
 
