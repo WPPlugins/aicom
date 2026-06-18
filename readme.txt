@@ -3,7 +3,7 @@ Contributors: dudaster
 Tags: mcp, ai, automation, rest-api, ai-agent
 Requires at least: 6.0
 Tested up to: 7.0
-Stable tag: 3.8.8
+Stable tag: 3.8.9
 Requires PHP: 7.4
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -179,20 +179,28 @@ Yes. Each API key has an optional IP allowlist. If set, requests from any other 
 
 == Changelog ==
 
+= 3.8.9 =
+
+* JSON repair for malformed payloads from local AI models (literal control characters, trailing commas, UTF-8 BOM).
+* `rest_pre_dispatch` intercept bypasses WordPress JSON validation so weak models can connect without "rest_invalid_json" errors.
+* New `session.status` tool — check whether a session is open before calling `session.open`, avoiding SESSION_ALREADY_OPEN errors.
+* `TOOL_NOT_FOUND` now includes fuzzy name suggestions ("Did you mean: wp.posts.create?") to guide models that hallucinate tool names.
+* Educational parameter warnings: unknown parameter names are flagged with the correct name and a usage example; aliases (`status`, `content`, `post_id`) are resolved automatically with a hint.
+* Truncated API key detection with character count in the error message.
+* Split `manage.polylang` scope: post language assignment and translation linking remain under `manage.polylang`; string translations and term language/linking now require the new `manage.polylang.settings` scope.
+
 = 3.8.8 =
 
-* `tools/list` now exposes each tool's class (read/write/discovery/destructive) and a `required` array so AI models know which parameters are mandatory without having to guess.
-* `post_status` parameter in `wp.posts.create` and `wp.posts.update` now includes an enum (draft, publish, private, pending, future) — models no longer need to guess valid values.
-* `DENIED_SCOPE` errors now include the specific missing scope(s): "Required: write.wp.posts. Ask the site admin to enable it" — actionable instead of generic.
-* New `site.summary` tool (discovery class, no scope, no session required): returns site name, URL, WordPress version, active theme, active AICOM modules, post counts by type, and user count. Useful as the very first call to understand a site.
-* `wp.posts.create`, `wp.posts.update`, `wp.posts.get` now return `edit_url` (wp-admin edit link) and `view_url` (front-end permalink) in the response.
-* `wc.products.create` and `wc.products.update` now return `edit_url` and `view_url`.
+* Full MCP `inputSchema` now returned in `tools/list` — each tool includes parameter types, descriptions, and required flags so models can call tools correctly without prior knowledge.
+* Compact tool list (name + class only) available via shorthand `tools` or `list_tools` method for small-context models.
+* Detect `method:"tools/wp.posts.create"` pattern and return a corrected JSON-RPC example.
+* Explicit error when `tools/call` is sent without a `name` field.
 
 = 3.8.7 =
 
-* New `aicom.recipes` tool: returns step-by-step recipes for 24 common WordPress tasks, automatically filtered to what the connected API key can actually execute based on its scopes and active plugins.
-* Improved `initialize` instructions: ultra-compact 3-step guide with the exact JSON-RPC payload for `tools/list`, a pointer to `aicom.recipes`, and a quick error code reference.
-* `TOOL_NOT_FOUND` errors now include fuzzy-match suggestions: typing `wp.post.create` returns "Did you mean: wp.posts.create?"
+* Server-side discoverability for weak local AI models: new `aicom.recipes` tool returns step-by-step task recipes filtered to the key's actual permissions and active modules.
+* Compact `initialize` instructions — three exact steps with copy-paste JSON-RPC format.
+* `session.status` registered as a discovery tool (no session required, no scope required).
 
 = 3.8.6 =
 
