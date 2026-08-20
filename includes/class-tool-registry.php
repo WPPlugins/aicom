@@ -90,16 +90,43 @@ class AICOM_Tool_Registry {
                 static fn( $d ) => ! empty( $d['required'] )
             ) );
 
-            $schema = [ 'type' => 'object', 'properties' => $props ];
+            // Force an object even when empty: PHP's json_encode has no way to
+            // tell an empty associative array from an empty list, and defaults
+            // to emitting "[]" for either. A tool with no parameters
+            // (input_schema = []) would then produce "properties": [] instead
+            // of {} on the wire — a strict JSON-Schema client (Pydantic
+            // dict_type validation) rejects the entire tools/list response
+            // over exactly this, even though only the zero-parameter tools
+            // are technically malformed. Same fix already applied to the
+            // OpenAPI schema generator (class-schema-generator.php) for the
+            // same reason — mirrored here for the MCP tools/list path.
+            $schema = [
+                'type'                 => 'object',
+                'properties'           => empty( $props ) ? new stdClass() : $props,
+                'additionalProperties' => false,
+            ];
             if ( $required ) {
                 $schema['required'] = $required;
             }
 
+            // 'class' (AICOM's own public/discovery/read/write/destructive/admin_sensitive
+            // taxonomy) is NOT part of the MCP Tool schema — a strict client validating
+            // ListToolsResult with an extra='forbid' Pydantic model rejects the entire
+            // list over one unexpected field. Map it onto the spec's own ToolAnnotations
+            // hints instead, which exist for exactly this purpose. The router strips this
+            // 'annotations' key entirely for protocol versions that don't support it yet
+            // (e.g. 2024-11-05), so nothing version-specific reaches an older client either.
+            $read_only_classes = [ 'public', 'discovery', 'read' ];
+            $annotations = [
+                'readOnlyHint'    => in_array( $meta['class'], $read_only_classes, true ),
+                'destructiveHint' => $meta['class'] === 'destructive',
+            ];
+
             return [
                 'name'        => $meta['tool_name'],
                 'description' => $meta['description'],
-                'class'       => $meta['class'],
                 'inputSchema' => $schema,
+                'annotations' => $annotations,
             ];
         }, $tools ) );
     }
