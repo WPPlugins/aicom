@@ -81,6 +81,46 @@ $post_id = $r['result']['id'] ?? 0;
 if ( $post_id ) $cleanup_posts[] = $post_id;
 
 // ═══════════════════════════════════════════════════════════════════════════
+// 1b. tools/list has TWO valid invocation paths with DIFFERENT required shapes:
+//     method:"tools/list" -> ListToolsResult (no content field)
+//     method:"tools/call", params.name:"tools/list" -> ordinary CallToolResult
+//     (WITH content) — AICOM registers tools/list as a real callable tool, so
+//     a client is entitled to invoke it either way and must get the shape that
+//     matches how it actually asked.
+// ═══════════════════════════════════════════════════════════════════════════
+
+section( 'tools/list — shape depends on how it was invoked, not just the tool name' );
+$via_call = rpc( 'tools/list', [] );
+ok( 'tools/call name=tools/list: has content (real CallToolResult)', isset( $via_call['result']['content'][0]['text'] ), json_encode( $via_call ) );
+ok( 'tools/call name=tools/list: still has tools array', isset( $via_call['result']['tools'] ) && is_array( $via_call['result']['tools'] ), json_encode( $via_call ) );
+
+$via_method = AICOM_Tool_Router::dispatch( json_encode( [ 'jsonrpc' => '2.0', 'method' => 'tools/list', 'id' => 1 ] ) );
+ok( 'method=tools/list: NO content (ListToolsResult, not CallToolResult)', ! isset( $via_method['result']['content'] ), json_encode( $via_method ) );
+ok( 'method=tools/list: still has tools array', isset( $via_method['result']['tools'] ) && is_array( $via_method['result']['tools'] ), json_encode( $via_method ) );
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 1c. tools/list is filtered to what the calling key can actually call
+// ═══════════════════════════════════════════════════════════════════════════
+// Regression test for a real report: a key without read.skills still saw
+// skills.list/skills.match in tools/list, only to fail calling them — wasting
+// both context and a round-trip. Tools requiring an ungranted scope must not
+// appear at all.
+
+section( 'tools/list — scoped to the calling key\'s actual permissions' );
+$narrow_key = AICOM_Auth::create_key( 'Narrow Scope Test', [ 'read.wp' ] );
+$narrow_endpoint_body = json_encode( [ 'jsonrpc' => '2.0', 'method' => 'tools/list', 'id' => 1 ] );
+$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $narrow_key['plain_key'];
+$narrow_result = AICOM_Tool_Router::dispatch( $narrow_endpoint_body );
+$narrow_names  = array_column( $narrow_result['result']['tools'] ?? [], 'name' );
+
+ok( 'read.wp-only key does NOT see skills.list (needs read.skills)', ! in_array( 'skills.list', $narrow_names, true ), json_encode( array_slice( $narrow_names, 0, 20 ) ) );
+ok( 'read.wp-only key does NOT see wp.posts.create (needs write.wp.posts)', ! in_array( 'wp.posts.create', $narrow_names, true ) );
+ok( 'read.wp-only key DOES see wp.posts.list (needs only read.wp)', in_array( 'wp.posts.list', $narrow_names, true ) );
+
+$wpdb->delete( "{$wpdb->prefix}aicom_api_keys", [ 'id' => $narrow_key['id'] ] );
+$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $key['plain_key']; // restore the main test key
+
+// ═══════════════════════════════════════════════════════════════════════════
 // 2. Gate error: integer error.code + string preserved in error.data.code
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -89,6 +129,7 @@ $r = rpc( 'nonexistent.tool.xyz', [] );
 ok( 'top-level error present', isset( $r['error'] ) && ! isset( $r['result'] ), json_encode( $r ) );
 ok( 'error.code is an integer', is_int( $r['error']['code'] ?? null ), json_encode( $r ) );
 ok( 'error.data.code is TOOL_NOT_FOUND', ( $r['error']['data']['code'] ?? '' ) === 'TOOL_NOT_FOUND', json_encode( $r ) );
+ok( 'error.data.retryable is false for TOOL_NOT_FOUND (needs a different tool name, not a retry)', ( $r['error']['data']['retryable'] ?? null ) === false, json_encode( $r ) );
 
 // ═══════════════════════════════════════════════════════════════════════════
 // 3. Tool-execution error: NOT a top-level error, isError + content instead
@@ -296,6 +337,110 @@ $raw = wp_remote_post( $endpoint, [
 $raw_body    = ! is_wp_error( $raw ) ? wp_remote_retrieve_body( $raw ) : '';
 $raw_decoded = json_decode( $raw_body, true );
 ok( 'malformed-JSON request still gets a valid JSON body back', $raw_decoded !== null, $raw_body );
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 8. pll.create_bilingual_pair — atomic composite tool, graceful degradation
+// ═══════════════════════════════════════════════════════════════════════════
+
+if ( function_exists( 'pll_languages_list' ) ) {
+    section( 'pll.create_bilingual_pair' );
+
+    $bp_source_id = wp_insert_post( [
+        'post_title'  => 'Bilingual Pair Source',
+        'post_type'   => 'post',
+        'post_status' => 'publish',
+    ], true );
+    $cleanup_posts[] = $bp_source_id;
+
+    $bp_full_key = AICOM_Auth::create_key( 'Bilingual Pair Full', [
+        'read.wp', 'write.wp.posts', 'manage.polylang', 'manage.taxonomies', 'manage.media',
+    ] );
+    $bp_narrow_key = AICOM_Auth::create_key( 'Bilingual Pair Narrow', [
+        'read.wp', 'write.wp.posts', 'manage.polylang',
+    ] );
+
+    if ( function_exists( 'pll_set_post_language' ) && ! is_wp_error( $bp_source_id ) ) {
+        pll_set_post_language( $bp_source_id, 'en' );
+
+        $bp_category = wp_insert_term( 'Bilingual Pair Test Category', 'category' );
+        $bp_cat_id   = is_wp_error( $bp_category ) ? 0 : $bp_category['term_id'];
+
+        // Full-scope key: every step should complete.
+        $_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $bp_full_key['plain_key'];
+        rpc( 'session.open', [ 'name' => 'bilingual pair full test' ] );
+        $bp_full = rpc( 'pll.create_bilingual_pair', [
+            'source_post_id'  => $bp_source_id,
+            'target_language' => 'ro',
+            'post_title'      => 'Bilingual Pair Target',
+            'category_id'     => $bp_cat_id,
+        ] );
+        rpc( 'session.close', [] );
+
+        ok( 'full-scope: succeeds', ( $bp_full['result']['success'] ?? false ) === true, json_encode( $bp_full ) );
+        ok( 'full-scope: not partial', ( $bp_full['result']['partial'] ?? true ) === false, json_encode( $bp_full ) );
+        ok( 'full-scope: draft, never published', ( $bp_full['result']['status'] ?? '' ) === 'draft', json_encode( $bp_full ) );
+        ok( 'full-scope: source language auto-detected', ( $bp_full['result']['source_language'] ?? '' ) === 'en', json_encode( $bp_full ) );
+        ok( 'full-scope: translation link verified both ways', ( $bp_full['result']['translations']['en'] ?? null ) === $bp_source_id, json_encode( $bp_full ) );
+        ok( 'full-scope: all requested steps completed, none pending', $bp_full['result']['verified'] ?? false, json_encode( $bp_full ) );
+        ok( 'full-scope: category step completed', in_array( 'assigned_category', $bp_full['result']['completed_steps'] ?? [], true ), json_encode( $bp_full ) );
+        $bp_target_id = $bp_full['result']['post_id'] ?? 0;
+        if ( $bp_target_id ) $cleanup_posts[] = $bp_target_id;
+
+        // Narrow-scope key: core steps succeed, category step gracefully skipped (not failed).
+        $_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $bp_narrow_key['plain_key'];
+        rpc( 'session.open', [ 'name' => 'bilingual pair narrow test' ] );
+        $bp_narrow = rpc( 'pll.create_bilingual_pair', [
+            'source_post_id'  => $bp_source_id,
+            'target_language' => 'ro',
+            'post_title'      => 'Bilingual Pair Target (narrow)',
+            'category_id'     => $bp_cat_id,
+        ] );
+        rpc( 'session.close', [] );
+
+        ok( 'narrow-scope: still succeeds overall (core steps unaffected)', ( $bp_narrow['result']['success'] ?? false ) === true, json_encode( $bp_narrow ) );
+        ok( 'narrow-scope: reported as partial', ( $bp_narrow['result']['partial'] ?? false ) === true, json_encode( $bp_narrow ) );
+        ok( 'narrow-scope: draft was still created and linked', in_array( 'linked_translation', $bp_narrow['result']['completed_steps'] ?? [], true ), json_encode( $bp_narrow ) );
+        ok( 'narrow-scope: category step reported pending with INSUFFICIENT_SCOPE, not a hard failure', strpos( json_encode( $bp_narrow['result']['pending_steps'] ?? [] ), 'INSUFFICIENT_SCOPE' ) !== false, json_encode( $bp_narrow ) );
+        $bp_narrow_target_id = $bp_narrow['result']['post_id'] ?? 0;
+        if ( $bp_narrow_target_id ) $cleanup_posts[] = $bp_narrow_target_id;
+
+        // From-scratch mode: no pre-existing source post — create both sides in one call,
+        // and confirm the post_type override is honored instead of being flagged as unknown.
+        $_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $bp_full_key['plain_key'];
+        rpc( 'session.open', [ 'name' => 'bilingual pair from-scratch test' ] );
+        $bp_scratch = rpc( 'pll.create_bilingual_pair', [
+            'source_language'   => 'en',
+            'source_post_title' => 'Bilingual Pair Scratch Source',
+            'target_language'   => 'ro',
+            'post_title'        => 'Bilingual Pair Scratch Target',
+            'post_type'         => 'post',
+        ] );
+        rpc( 'session.close', [] );
+
+        ok( 'from-scratch: succeeds without a pre-existing source', ( $bp_scratch['result']['success'] ?? false ) === true, json_encode( $bp_scratch ) );
+        ok( 'from-scratch: mode reported correctly', ( $bp_scratch['result']['mode'] ?? '' ) === 'from_scratch', json_encode( $bp_scratch ) );
+        ok( 'from-scratch: source post was created too', in_array( 'created_source_draft', $bp_scratch['result']['completed_steps'] ?? [], true ), json_encode( $bp_scratch ) );
+        ok( 'from-scratch: post_type honored, not flagged unknown', ! isset( $bp_scratch['result']['_warnings'] ), json_encode( $bp_scratch ) );
+        ok( 'from-scratch: both source and target are drafts', ( $bp_scratch['result']['status'] ?? '' ) === 'draft', json_encode( $bp_scratch ) );
+        $bp_scratch_source_id = $bp_scratch['result']['source_post_id'] ?? 0;
+        $bp_scratch_target_id = $bp_scratch['result']['post_id'] ?? 0;
+        if ( $bp_scratch_source_id ) $cleanup_posts[] = $bp_scratch_source_id;
+        if ( $bp_scratch_target_id ) $cleanup_posts[] = $bp_scratch_target_id;
+
+        if ( $bp_cat_id ) {
+            wp_delete_term( $bp_cat_id, 'category' );
+        }
+    }
+
+    $_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $key['plain_key']; // restore the main test key
+    $wpdb->delete( "{$wpdb->prefix}aicom_sessions", [ 'api_key_id' => $bp_full_key['id'] ] );
+    $wpdb->delete( "{$wpdb->prefix}aicom_sessions", [ 'api_key_id' => $bp_narrow_key['id'] ] );
+    $wpdb->delete( "{$wpdb->prefix}aicom_api_keys", [ 'id' => $bp_full_key['id'] ] );
+    $wpdb->delete( "{$wpdb->prefix}aicom_api_keys", [ 'id' => $bp_narrow_key['id'] ] );
+} else {
+    section( 'pll.create_bilingual_pair' );
+    echo "  [SKIP] Polylang not active in this environment\n";
+}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Cleanup

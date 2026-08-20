@@ -71,6 +71,19 @@ class AICOM_Tool_Router {
     private const DEFAULT_GATE_ERROR_CODE = -32000;
 
     /**
+     * Gate error codes where retrying the SAME request unmodified, after a
+     * short wait, might succeed on its own — no corrective action needed.
+     * Everything else defaults to non-retryable: the caller has to actually
+     * change something first (get a key, open a session, request a
+     * different scope, fix a parameter, wait for an admin to lift a lock).
+     * Surfaced as error.data.retryable so a client doesn't have to guess
+     * whether hammering the same call again is ever going to help — this
+     * was reported as a real client-side issue: some clients treat any
+     * repeated gate error as "server unreachable" after a few tries.
+     */
+    private const RETRYABLE_GATE_ERRORS = [ 'RATE_LIMITED', 'IDEMPOTENCY_IN_PROGRESS' ];
+
+    /**
      * Tools that mutate an existing post/term get a silent snapshot into
      * wp_aicom_backups before execution — independent of whether the key
      * has manage.backups or whether the model remembered to call backup.*.create.
@@ -88,6 +101,10 @@ class AICOM_Tool_Router {
         // Writes _elementor_conditions/_elementor_template_type postmeta on an existing
         // elementor_library post — a full post+meta snapshot already covers it.
         'elementor.template.set_conditions' => [ 'type' => 'post', 'id_arg' => 'post_id' ],
+
+        // Creates a NEW draft (nothing to snapshot there), but also rewrites the
+        // SOURCE post's Polylang translation-group meta — snapshot that existing post.
+        'pll.create_bilingual_pair' => [ 'type' => 'post', 'id_arg' => 'source_post_id' ],
     ];
 
     // ── Main Dispatch ─────────────────────────────────────────────────────
@@ -626,19 +643,27 @@ class AICOM_Tool_Router {
             AICOM_Idempotency::complete( $key_id, $idempotency_key, [ 'is_error' => false, 'payload' => $result, 'meta' => $meta ] );
         }
 
-        // tools/list is a distinct top-level RPC method, not a tools/call CallToolResult —
-        // it must NOT get content/isError/structuredContent wrapping.
-        if ( $tool_name === 'tools/list' ) {
-            // Each tool's 'annotations' (ToolAnnotations) is only part of the MCP
-            // Tool schema from the version that introduced it — strip it entirely
-            // for older negotiated versions so nothing version-specific reaches a
-            // client that doesn't expect the field at all.
-            if ( ! self::protocol_supports( $protocol_version, 'tool_annotations' ) && isset( $result['tools'] ) && is_array( $result['tools'] ) ) {
-                foreach ( $result['tools'] as &$tool_def ) {
-                    unset( $tool_def['annotations'] );
-                }
-                unset( $tool_def );
+        // Each tool's 'annotations' (ToolAnnotations) is only part of the MCP Tool
+        // schema from the version that introduced it — strip it entirely for older
+        // negotiated versions so nothing version-specific reaches a client that
+        // doesn't expect the field at all. Applies regardless of how tools/list
+        // was invoked (see the two branches immediately below).
+        if ( $tool_name === 'tools/list' && ! self::protocol_supports( $protocol_version, 'tool_annotations' ) && isset( $result['tools'] ) && is_array( $result['tools'] ) ) {
+            foreach ( $result['tools'] as &$tool_def ) {
+                unset( $tool_def['annotations'] );
             }
+            unset( $tool_def );
+        }
+
+        // tools/list is a distinct top-level RPC method (ListToolsResult, no content
+        // field) ONLY when the client actually sent method:"tools/list". AICOM also
+        // registers "tools/list" as an ordinary callable tool (it shows up in the
+        // list like any other), so a client that instead calls it via
+        // method:"tools/call", params.name:"tools/list" made a genuine tools/call —
+        // and per spec that response MUST be a CallToolResult with content, same as
+        // any other tool, or a strict client rejects it just like the ListToolsResult
+        // issues fixed earlier. $rpc_method (not $tool_name) is what distinguishes them.
+        if ( $tool_name === 'tools/list' && $rpc_method === 'tools/list' ) {
             return self::jsonrpc_wrap( $result, $rpc_id );
         }
 
@@ -746,7 +771,11 @@ class AICOM_Tool_Router {
             'error'   => [
                 'code'    => $int_code,
                 'message' => $message,
-                'data'    => [ 'code' => $string_code, 'request_id' => $request_id ],
+                'data'    => [
+                    'code'       => $string_code,
+                    'request_id' => $request_id,
+                    'retryable'  => in_array( $string_code, self::RETRYABLE_GATE_ERRORS, true ),
+                ],
             ],
         ];
     }
