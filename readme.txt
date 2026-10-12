@@ -3,7 +3,7 @@ Contributors: dudaster
 Tags: mcp, ai, automation, rest-api, ai-agent
 Requires at least: 6.0
 Tested up to: 7.1
-Stable tag: 3.15.0
+Stable tag: 3.22.1
 Requires PHP: 7.4
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -81,7 +81,7 @@ A typical AI-driven accessibility workflow: run the site report, get the list of
 * **Yoast SEO** *(optional)* — read and write SEO titles, meta descriptions, Open Graph and Twitter card fields; bulk audit across all posts in one session
 * **SEOPress** *(optional)* — read and write SEO titles, meta descriptions, robots directives, canonical URLs, Open Graph and Twitter card fields; bulk audit across all posts in one session
 * **Skills** *(optional)* — save, version, and run reusable multi-step workflows
-* **Clautron** *(optional)* — blueprint management, capability catalog, event analytics
+* **Clautron** *(optional)* — capability catalog with a machine-readable manifest per capability (version, requirements, scopes, effects, reversibility), install/update/inspect/deactivate lifecycle, blueprint management, primitive verification, event analytics
 * **ECS** *(optional)* — Ele Custom Skin color schemes, font schemes, custom looks
 
 = Who is this for? =
@@ -206,6 +206,57 @@ Yes. Each API key has an optional IP allowlist. If set, requests from any other 
 6. **Backups** — Overview of all post, term, and Elementor page snapshots created automatically before AI agent edits: total count, storage used, activity by period, and auto-cleanup status. The Sessions with Snapshots panel lists every session with a one-click **Restore session** button; the Backup Snapshots tab lists every individual snapshot with its session, tool class, and a one-click restore button.
 
 == Changelog ==
+
+= 3.22.1 =
+
+* Fixed: Dudee's guided tour now walks through each admin page's own sections (not just a one-line summary), circling the whole section and picking "Next" to actually move between pages and tabs — pages, tabs, and sections now all behave the same way, instead of some advancing in place and others requiring a manual click.
+* Fixed: a tall section (e.g. a very long table) could push Dudee and his message on top of each other; the tour could also appear to "reset" on an admin page where tabs are separate links rather than in-page JS tabs (Snapshots) — both are now handled correctly.
+* Fixed: his message panel is more transparent, so it blocks less of the page behind it, and if there's no room above a target it now tries beside him — left or right, whichever side has room, never on top of wp-admin's own menu, and never covering the very section he's circling — before falling back to stacking above or below; a cramped stack can no longer run his message off the bottom of the screen, and his pointing hand now aims around his own message instead of through it.
+
+= 3.22.0 =
+
+* New: Dudee, a small guide on AICOM's own admin pages. He says hello once, offers a short tour of the AICOM menu, and on the AICOMBase page shows how to connect, step by step. He runs entirely in your browser and contacts no outside server; all he keeps is, per user, whether he said hello, how the tour went and whether you hid him. "Don't show Dudee again" hides him for good (Help brings him back). Only on AICOM pages, only for administrators. To turn him off for everyone: `define( 'AICOM_DUDEE', false );` in wp-config.php, or the `aicom_dudee_enabled` filter.
+* Translations: Dudee speaks every language bundled with the plugin (de_DE, es_ES, fr_FR, nl_NL, pt_BR, pt_PT, ro_RO).
+
+= 3.21.1 =
+
+* Fix: a false "Credential anomaly" (authorization replay) when AICOMBase woke the site several times in a row. The check-in lock wasn't atomic, so simultaneous check-ins processed the same command and the second one tripped the replay guard. The lock is now atomic, and each command is claimed by id before it runs — a command delivered twice runs once and is skipped quietly. A real replay (an already-used authorization on a different command) is still reported.
+
+= 3.21.0 =
+
+* Image descriptions can now be undone: a11y.set_image_alt and media.update_meta take an automatic backup of the image (post + meta) before writing, so restoring the session puts the old alt text, title and caption back — and removes an alt text that didn't exist before. Both tools are now reported as reversible to AICOMBase.
+* Session restore applies the same protection against serialized PHP objects in backed-up meta as single-backup restore.
+
+= 3.20.0 =
+
+* AICOMBase connector: AICOM now does nothing for AICOMBase outside a session AICOMBase opened — every task an AI agent was given runs in one named, described AICOM session (all its backups together), exactly like agents connected directly. These sessions are listed in AICOM → Activity → Sessions with an "AICOMBase" badge, and can be closed or restored there; AICOMBase can also close or restore them (signed commands). Remote work without an open session is refused (NO_ACTIVE_SESSION). Database 5.0.
+
+= 3.19.0 =
+
+* AICOMBase connector: the heartbeat now reports which scopes this site allows for AICOMBase-issued work (AICOMBase menu → allowed scopes), so AICOMBase can show unapproved scopes as unavailable when creating keys. Sends scope ids only — no content.
+
+= 3.18.0 =
+
+* AICOMBase connector: a new signed "wake" ping so a remote task starts almost immediately instead of waiting for the next scheduled heartbeat (which, on a quiet site, depends on WP-Cron firing from real traffic and can lag several minutes). Uses the exact same authorization-token format and verifier as remote task execution — no new credentials, single-use like everything else. Purely a latency optimization: if it's never received, the normal heartbeat still delivers the same work, nothing about what runs or what's authorized changes.
+
+= 3.17.0 =
+
+* New: optional AICOMBase connector (AICOMBase menu). Connect this site to AICOMBase to monitor it, view AICOM activity and run centrally authorized tasks. AICOM works exactly as before if you never connect, or if AICOMBase is unreachable.
+* Identity: a per-site Ed25519 key pair is generated locally with libsodium; the private key is encrypted at rest and never leaves the site. Your WordPress admin password and AI API keys are never sent to AICOMBase. Pairing is confirmed by you in AICOMBase; the AICOMBase public key is pinned on the site.
+* Signed heartbeat every minute (WP-Cron `aicom_minute`, plus a throttled admin fallback) with versions, health, lock state and a capability hash. No site content is transmitted.
+* Capability inventory: AICOM's tools are grouped into capabilities (Content, Media, SEO, Commerce, Languages…) with real scopes, risk, reversibility and input schemas, uploaded when AICOMBase asks or when the set of tools changes.
+* Remote tasks are executed only after verifying a short-lived signed authorization (pinned key, audience, expiry, single-use nonce) AND your local policy: the requested scopes must be inside the "Local policy for AICOMBase work" list (critical scopes off by default). Violations are refused and reported as a `scope_rejected` security event. Locks and pause always win; tasks run under a fresh AICOM session with a short-lived internal key.
+* Durable local event queue (DB schema 4.9) reports sessions, actions, security and lock events in batches; credential-shaped values are scrubbed before anything is sent.
+* Internal inspections (privacy, security, technical, accessibility) return only the evidence an audit needs.
+* Credential rotation with overlap, remote pause / soft lock / hard lock, and revoke (wipes the pairing) — all audited in the AICOM log.
+
+= 3.16.0 =
+
+* New: Capability Contract for Clautron — 3 new tools (`clautron.capability.inspect`, `clautron.capability.update`, `clautron.capability.deactivate`) on top of a machine-readable manifest per capability (version, platform/version requirements, required scopes, declared effects, reversibility). Requirements and scopes are validated before Clautron ever compiles anything, independent of the tool's own static scope.
+* `clautron.capability.inspect` reports whether a capability is installed, its installed vs. available version, compatibility, and which lifecycle actions actually work right now (not just what the capability declares in principle).
+* `clautron.capability.update` re-syncs an installed capability to its manifest's current version in place, without creating a duplicate.
+* `clautron.capability.deactivate` stops a capability without touching any data it wrote while active — the response says so explicitly (`data_preserved`, `residual_effects`). Reinstalling afterward reactivates the same capability instead of creating a new one.
+* `clautron.blueprint.smoke_test` verification is no longer a fixed, hardcoded checklist — each Clautron primitive now declares its own check, and any primitive without one is reported explicitly instead of being silently skipped.
 
 = 3.15.0 =
 
