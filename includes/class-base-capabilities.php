@@ -26,6 +26,7 @@ class AICOM_Base_Capabilities {
             'media.'           => [ 'media',         'Media',       'Media library' ],
             'files.'           => [ 'files',         'Media',       'File system' ],
             'wp.options.'      => [ 'site_settings', 'Site',        'Site settings' ],
+            'wp.security.'     => [ 'site_security', 'Site',        'Security hardening' ],
             'wp.plugins.'      => [ 'plugins',       'Site',        'Plugin management' ],
             'wp.users.'        => [ 'users',         'Users',       'Users & roles' ],
             'wp.roles.'        => [ 'users',         'Users',       'Users & roles' ],
@@ -54,6 +55,7 @@ class AICOM_Base_Capabilities {
             'wp.posts.update', 'wp.posts.trash', 'wp.posts.delete', 'wp.terms.update', 'wp.terms.delete',
             'elementor.widget.update_field', 'elementor.page.bulk_update_texts', 'elementor.template.set_conditions',
             'pll.create_bilingual_pair', 'wp.posts.create', 'wp.posts.restore', 'a11y.set_image_alt', 'media.update_meta',
+            'wp.security.xmlrpc.set',
             // Not actually snapshotted (nothing to restore) — listed here only so it
             // counts as reversible: clearing a cache plugin never deletes or alters
             // content, so it shouldn't make an otherwise-undoable session un-undoable.
@@ -114,7 +116,8 @@ class AICOM_Base_Capabilities {
             [ $cid, $domain, $cname ] = self::group_for( $name, (string) $meta['module'] );
 
             $is_read     = in_array( $meta['class'], AICOM_Tool_Registry::READ_ONLY_CLASSES, true );
-            $reversible  = $is_read || in_array( $name, self::snapshot_tools(), true );
+            // Or bridged from an ability whose undo step is always complete (AICOM_Module_Abilities).
+            $reversible  = $is_read || in_array( $name, self::snapshot_tools(), true ) || ! empty( $meta['reversible'] );
             $verification = $is_read ? 'none' : 'readback';
             $risk        = self::risk( $meta );
 
@@ -174,11 +177,21 @@ class AICOM_Base_Capabilities {
         return hash( 'sha256', (string) wp_json_encode( $caps, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) );
     }
 
-    /** Cheap fingerprint of everything the inventory depends on. */
+    /**
+     * Cheap fingerprint of everything the inventory depends on. Hashes each
+     * tool's published shape, not just the tool count: tools bridged from a
+     * plugin's abilities change their descriptions and schemas when that
+     * plugin updates, with no AICOM release to bump AICOM_VERSION.
+     */
     private static function fingerprint(): string {
         $active = (array) get_option( 'active_plugins', [] );
         sort( $active );
-        return md5( AICOM_VERSION . '|' . implode( ',', $active ) . '|' . count( AICOM_Tool_Registry::get_all() ) . '|' . get_locale() );
+        $tools = array_map(
+            static fn( array $m ): array => [ $m['class'], $m['required_scopes'], $m['description'], $m['input_schema'] ],
+            AICOM_Tool_Registry::get_all()
+        );
+        ksort( $tools );
+        return md5( AICOM_VERSION . '|' . implode( ',', $active ) . '|' . md5( (string) wp_json_encode( $tools ) ) . '|' . get_locale() );
     }
 
     /**
