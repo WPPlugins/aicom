@@ -3,88 +3,142 @@ Contributors: dudaster
 Tags: mcp, ai, automation, rest-api, ai-agent
 Requires at least: 6.0
 Tested up to: 7.1
-Stable tag: 3.25.0
+Stable tag: 3.23.2
 Requires PHP: 7.4
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Manage WordPress with AI. Create content, manage WooCommerce, improve SEO and automate tasks with secure access and undo.
+Use your AI subscription to manage WordPress: create Elementor pages, update content, automate tasks, and stay fully in control.
 
 == Description ==
 
-**Stop asking AI how to manage WordPress. Ask it to do it.**
+**AICOM - AI Commander** connects your WordPress site to any AI agent via MCP (Model Context Protocol) or OpenAPI. Use your existing AI subscription — Claude Code, OpenAI Codex, ChatGPT Custom GPTs, Copilot Studio, Dify, n8n, OpenClaw, Celine, Goose, or any MCP-compatible client — to manage content, build pages, run audits, and automate repetitive tasks, all without leaving your AI interface.
 
-AICOM connects the AI assistant you already use to your WordPress site. Instead of telling you which screens to open and what to click, your AI does the work: it creates pages, updates products, translates content and fixes SEO and accessibility problems, and you can see everything it did.
+No more copy-pasting between your AI assistant and the WordPress dashboard. Describe what you want, and your agent does it — safely, with a full record of every action.
 
-No more copy-pasting between your AI and the dashboard. No extra subscription: AICOM itself is free and open source.
+= Content Management =
 
-**You decide what your AI can read, change and delete. Every action is logged, and your pages and posts are backed up before your AI changes them, so you can put them back.**
+Create, update, and publish posts, pages, and custom post types directly from your AI agent. Build and duplicate Elementor pages, manage menus, upload media, update taxonomies, translate content with Polylang or WPML, and handle bulk SEO fields — titles, meta descriptions, robots directives, social previews — with **Yoast SEO or SEOPress**, whichever is active on your site. All in a single conversation. What used to take hours of dashboard work can be delegated to your AI in minutes.
 
-= What can you ask your AI to do? =
+= Safety You Control =
 
-* "Create a landing page for my new service."
-* "Find all products without a description and write one for each."
-* "Translate this page into every language on the site."
-* "Find and fix images that are missing alt text."
-* "Review my posts and improve their SEO titles and meta descriptions."
-* "Raise the prices in this product category by 10%."
-* "Duplicate this Elementor page and adapt it for another service."
-* "Find articles that haven't been updated in over a year."
-* "Save what we just did as a skill, so we can do it again next time."
-* "Put back the previous version of this page."
+AICOM puts you in charge at every level:
 
-These are just a few examples. Your AI works with WordPress and the plugins below, within the permissions you give it.
+* **Scope-based API keys** — each key grants access only to the operations you explicitly allow. One key for read-only content review, another for full publishing access.
+* **Soft Lock / Hard Lock** — freeze all write operations (Soft) or block everything except public tools (Hard) with one click from the admin bar or Safety page.
+* **Working Hours Schedule** — automatically apply Soft or Hard Lock outside your configured working hours and days. Agents can't make changes at night or on weekends unless you explicitly override it.
+* **Dry-run mode** — test any operation before it runs. See exactly what would change without touching live data.
+* **Confirm flag** — destructive operations require an explicit `"confirm": true` parameter. Accidental deletions are prevented by design.
 
-= Your website, your rules =
+= Backup & Restore =
 
-* **You choose what each AI can do.** Every API key gets only the permissions you tick: read-only for one assistant, publishing for another. Built-in presets cover common roles in one click.
-* **Made a mistake? Put it back.** AICOM backs up posts, pages, categories, Elementor designs and image details right before your AI changes them, even if the AI never asks for a backup. Restore one change, or undo a whole session from wp-admin in one click, including pages the session created.
-* **See the work behind the result.** Every action is logged and grouped by session: which AI, what it did, when, and with what result.
-* **Try before it runs.** A dry run shows what an action would change without changing anything, and destructive actions need explicit confirmation.
-* **Lock it when you want.** Make the site read-only for AI with one click, block AI work completely, or lock it automatically outside your working hours.
+AICOM automatically snapshots a post, term, or Elementor page/template right before your agent updates, trashes, deletes, or edits it — no extra step required, even if the agent never calls a backup tool itself. If something goes wrong, restore the exact previous version in one call, or undo an entire session at once: the Snapshots page lists every session that touched content, with a one-click **Restore session** button that reverts every post, term, and Elementor page it modified — including Elementor Theme Builder display conditions. Backups are stored in the database and can be cleaned up automatically based on age or total size.
 
-= Works with the WordPress plugins you already use =
+= Full Audit Trail =
 
-* **WordPress:** posts, pages, custom post types, media, menus, users and settings.
-* **Elementor:** create pages from existing pages or templates, edit texts and widgets, manage Theme Builder conditions.
-* **WooCommerce:** products, prices, stock, categories and store settings.
-* **Yoast SEO and SEOPress:** SEO titles, meta descriptions and social previews, checked and improved across the whole site.
-* **Polylang and WPML:** languages and translation links for posts, pages and categories.
-* **Accessibility:** find images without alt text and pages with heading or link problems, then fix them.
-* **Clautron:** add new features to your site, such as security hardening, from ready-made capabilities.
-* **Ele Custom Skin:** colour schemes, font schemes and custom looks.
+Every request is logged: timestamp, remote IP, API key label, tool used, parameters, result, and response time. Logs are grouped into **named sessions** — when an agent opens a session, all its actions are recorded together so you can review, replay, or undo an entire workflow at once. The Audit Logs page includes a session activity chart and a direct Restore button for each session.
 
-Each integration switches on automatically when its plugin is active.
+= Built for Reliable Automation =
 
-= Bring your own AI =
+AICOM speaks strict MCP JSON-RPC: every successful call returns a `content` field for full client compatibility, protocol errors use standard integer codes, and errors from a tool that actually ran are reported as `isError` so your agent can see and react to them. Pass an `idempotency_key` on any write call and a retried request (dropped connection, flaky client) returns the original result instead of repeating the action — no duplicate posts from an accidental double-send. Responses are hardened against corrupted output, so your agent always gets valid JSON back.
 
-AICOM works with the AI you already pay for: Claude (Desktop and Code), ChatGPT, OpenAI Codex, Cursor, Copilot Studio, Dify, n8n, OpenClaw, Goose and any other client that supports MCP (Model Context Protocol) or OpenAPI. You are not locked into one AI provider, and it also works well with smaller models running on your own computer.
+= Works Well With Small & Local Models =
 
-= Turn repetitive work into reusable skills =
+Not every AI agent is Claude or GPT-4 class. AICOM is built to stay usable even for smaller, local, or context-constrained models:
 
-When your AI finishes a multi-step job, AICOM can save the steps as a skill. Next time, the AI follows the skill instead of working it all out again. Skills keep a full history of every change.
+* **`tools/search`** — keyword search over tool names and descriptions, tuned for models that don't know exact tool names: handles full-sentence queries ("how do I add a photo to my page"), common synonyms (shop → WooCommerce, translate → Polylang/WPML), typo tolerance, and plurals.
+* **`tools/describe`** — fetch one tool's full parameter schema by exact name, on demand — pairs with `tools/search` so a model never has to load the entire tool catalog just to find what it needs.
+* **Compact Tool List** (per API key) — an optional setting that strips parameter descriptions from `tools/list` to cut context size by roughly a third, while always keeping every parameter's name, type, and whether it's required — a model can still build a correct call without the extra explanatory text. Off by default; capable models see the full list as before.
+* **Scoped discovery** — `tools/list` only ever shows the tools a key can actually call. A key without WooCommerce access never sees WooCommerce tools, so a smaller model isn't wading through options it's not allowed to use anyway.
 
-= Get started in minutes =
+= Reusable Skills =
 
-Install AICOM, answer the two questions in the welcome wizard and copy your key into your AI assistant. The wizard shows the exact setup for the assistant you use.
+Let your agent turn a workflow it just performed into a saved, reusable recipe. After finishing a session, AICOM can suggest saving what was done — the exact sequence of tool calls, rules, and expected inputs — as a named **Skill**. Next time a similar task comes up, the agent fetches the Skill and follows it, instead of re-figuring out the same multi-step process from scratch. Skills are versioned (every edit keeps a full revision history), matched by similarity before creating a duplicate, and scoped like any other capability — a key needs `manage.skills` to create or edit one.
 
-= Free and open source =
+= Accessibility Audits — New in v3.2.0 =
 
-AICOM is free and open source under the GPL-2.0-or-later license. It needs no AICOM account or subscription.
+AICOM now includes a dedicated **Accessibility module** so your AI agent can audit and fix WCAG issues across your entire site — no external tools or services required:
+
+* **Site report** — instantly see how many images are missing alt text across your entire media library, with a ranked preview of the top offenders and a percentage score.
+* **Post audit** — scan any post or page for heading hierarchy errors (missing H1, skipped heading levels), images without alt text, and links with non-descriptive anchor text ("click here", "read more"). Each issue is rated by severity and the post receives an overall accessibility score from 0 to 100.
+* **Fix in place** — set alt text on any media library image in one call. Pass an empty string to correctly mark it as decorative (`aria-hidden`). Full dry-run support so you can preview changes before saving.
+* **Screenshot before & after** — combine AICOM's audit tools with your AI agent's browser capabilities to capture a visual record of the page before and after remediation.
+
+A typical AI-driven accessibility workflow: run the site report, get the list of problem images, let the agent analyse each image visually and write descriptive alt text, apply the fixes — then run the audit again to confirm the score improved. All in one session, with a full audit trail.
+
+= Supported Modules =
+
+* **WordPress Core** — posts, pages, custom post types, terms, meta, options, menus, plugins
+* **Media** — upload, update, delete media; direct file system access
+* **Users & Roles** — create, update, manage users and role assignments
+* **Backup** — automatic snapshots for posts, terms, and Elementor pages/templates before every write; session-wide restore
+* **Sessions** — named audit sessions with grouped action history
+* **Accessibility** — site-wide alt text audit, post-level WCAG check, alt text fixes
+* **WooCommerce** *(optional)* — products, categories, settings
+* **Elementor** *(optional)* — page creation from template, widget inspection, theme builder conditions
+* **Polylang** *(optional)* — translations, language assignment, string management, and one-call bilingual post pair creation
+* **WPML** *(optional)* — translation language assignment and translation-group linking for posts and taxonomy terms
+* **Yoast SEO** *(optional)* — read and write SEO titles, meta descriptions, Open Graph and Twitter card fields; bulk audit across all posts in one session
+* **SEOPress** *(optional)* — read and write SEO titles, meta descriptions, robots directives, canonical URLs, Open Graph and Twitter card fields; bulk audit across all posts in one session
+* **Skills** *(optional)* — save, version, and run reusable multi-step workflows
+* **Clautron** *(optional)* — capability catalog with a machine-readable manifest per capability (version, requirements, scopes, effects, reversibility), install/update/inspect/deactivate lifecycle, blueprint management, primitive verification, event analytics
+* **ECS** *(optional)* — Ele Custom Skin color schemes, font schemes, custom looks
+
+= Who is this for? =
+
+* **Content teams** using Claude, ChatGPT, or any AI assistant who want it to publish and update WordPress content directly
+* **Agencies** managing multiple client sites and wanting AI-assisted workflows with a full paper trail
+* **Developers** building AI-powered WordPress tools or automation pipelines
+* **Accessibility specialists** who want to audit and remediate WCAG issues at scale with AI assistance
+* **Claude Code users** — point AICOM as an MCP server from your terminal and control WordPress alongside your code
+* **OpenAI Codex users** — connect Codex to your site via AICOM's MCP endpoint and let it manage content as part of your dev workflow
+* **ChatGPT, Copilot Studio, Dify, n8n users** — import the OpenAPI schema URL into any OpenAPI-compatible client; all tools are discovered automatically with Bearer auth
+* **OpenClaw / Celine / Goose users** — native MCP connector, works out of the box
+
+= How it works =
+
+AICOM exposes a secure HTTP endpoint on your WordPress site. Your AI agent sends structured MCP requests, AICOM authenticates the request, checks scopes and lock state, executes the operation, logs it, and returns a structured response.
+
+`AI Agent → AICOM Endpoint → WordPress`
+
+= API Key Scopes =
+
+Each API key is granted specific scopes — you control exactly what each AI agent can and cannot do. Dozens of granular scopes are available, grouped by area:
+
+`read.wp`, `write.wp.posts`, `delete.wp.posts`, `manage.taxonomies`, `manage.meta`, `manage.media`, `manage.files`, `manage.wordpress.settings`, `manage.plugins`, `manage.backups`, `manage.a11y`, `manage.users`, `manage.roles`, `manage.skills`, plus one `read.*`/`manage.*` pair per optional integration (WooCommerce, Elementor, Polylang, WPML, Yoast, SEOPress, Clautron). Built-in presets (Content Assistant, Translator, SEO Editor, Site Maintenance, Full Admin, and more) bundle the right scopes for a common role in one click — see the full list and descriptions on the **API Keys** page.
+
+= Endpoint =
+
+**REST API:**
+`POST /wp-json/aicom/v1/mcp`
+
+**Fallback** (no mod_rewrite required):
+`POST /?aicom=1`
+
+**Health check:**
+`GET /?aicom=1`
+
+= Authentication =
+
+`Authorization: Bearer aicom_XXXXXXXX_<secret>`
+
+or:
+
+`X-API-Key: aicom_XXXXXXXX_<secret>`
+
+= MCP Request Example =
+
+`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"wp.posts.list","arguments":{"post_type":"post","posts_per_page":10}},"id":1}`
 
 == Installation ==
 
-1. Install AICOM from **Plugins → Add New** by searching for "AICOM", or upload the `aicom` folder to `/wp-content/plugins/`
+1. Upload the `aicom` folder to `/wp-content/plugins/` or install directly from **Plugins → Add New** by searching for "AICOM"
 2. Activate the plugin via **Plugins → Installed Plugins**
-3. Follow the welcome wizard, or go to **AICOM → Manage API Keys** and click **Generate New Key**
-4. Give the key a label (e.g. "Claude Desktop") and choose what it may do — a preset or individual permissions
+3. Go to **AICOM → API Keys** and click **Generate New Key**
+4. Give the key a label (e.g. "OpenClaw agent") and select the scopes you want to grant
 5. Copy the key immediately — it will not be shown again
 6. Point your AI agent or MCP client to `https://yoursite.com/wp-json/aicom/v1/mcp`
 7. Pass the key as `Authorization: Bearer <your-key>` in every request
-
-**Endpoint:** `POST /wp-json/aicom/v1/mcp` (REST API). Fallback that needs no mod_rewrite or pretty permalinks: `POST /?aicom=1`. Health check: `GET /?aicom=1`.
-
-**Authentication:** `Authorization: Bearer aicom_XXXXXXXX_<secret>`, or `X-API-Key: aicom_XXXXXXXX_<secret>`.
 
 **Apache note:** If the Authorization header is stripped by your server, add this line to `.htaccess`:
 
@@ -92,23 +146,19 @@ AICOM is free and open source under the GPL-2.0-or-later license. It needs no AI
 
 **Safety tip:** Start with **Soft Lock** enabled to limit the agent to read-only operations, then unlock once you're confident in the integration.
 
-**Example request (MCP JSON-RPC):**
-
-`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"wp.posts.list","arguments":{"post_type":"post","posts_per_page":10}},"id":1}`
-
 == Frequently Asked Questions ==
 
 = Does this plugin make my site publicly accessible to anyone? =
 
 No. Every request must include a valid API key. Keys are bcrypt-hashed in the database and scoped — each key only has access to the specific operations you explicitly grant it. Without a valid key, the endpoint returns 401 Unauthorized.
 
-= Do I need an account anywhere? =
+= Does it work without mod_rewrite or pretty permalinks? =
 
-No. AICOM works entirely on your own site with the AI assistant you choose. If you manage several sites, you can optionally connect them to AICOMBase for audits, one-click fixes and AI work across all of them — see External services below.
+Yes. The fallback endpoint `/?aicom=1` works on any server configuration, with or without pretty permalinks or Apache mod_rewrite.
 
-= Which permissions can I give an API key? =
+= Is it compatible with WooCommerce, Elementor, Polylang, WPML, Yoast, and SEOPress? =
 
-Dozens of granular scopes, grouped by area: `read.wp`, `write.wp.posts`, `delete.wp.posts`, `manage.meta`, `manage.taxonomies`, `manage.menus`, `manage.media`, `manage.files`, `manage.a11y`, `read.users`, `manage.users`, `delete.users`, `manage.roles`, `read.skills`, `manage.skills`, `learn.skills`, `manage.wordpress.settings`, `manage.plugins`, `manage.backups`, `manage.security.hardening`, plus scopes for each optional integration (WooCommerce, Elementor, Polylang, WPML, Yoast, SEOPress, Clautron) that appear only when that plugin is active. Built-in presets (Read-only, Content Assistant, Elementor Editor, WooCommerce Catalog, Translator, SEO Editor, Site Maintenance, Full Admin) bundle the right scopes for a common role in one click — see the full list and descriptions on the **Manage API Keys** page.
+Yes. Each plugin's tools are loaded automatically only if the corresponding plugin is active — and, for a key with the **Compact Tool List** setting on, only if the calling key actually has the scope to use them. If WooCommerce is not installed, no WooCommerce tools appear in the tool list or audit log. Polylang and WPML can't both be meaningfully active on the same install (they're alternative translation plugins), but AICOM detects whichever one you're running and exposes the matching tools automatically — same for Yoast vs. SEOPress.
 
 = Can I restrict an AI agent to read-only access? =
 
@@ -124,36 +174,15 @@ Yes. Send `"dry_run": true` in your request parameters. The operation will be va
 
 = Does my agent need to remember to back things up before making changes? =
 
-No. AICOM automatically snapshots a post, page, term, Elementor page or image detail before your agent changes it — this happens at the plugin level regardless of what the agent does or forgets to do. You can restore any individual snapshot, or undo an entire session (everything it changed, including posts it created) in one click from the **Snapshots** page.
+No. AICOM automatically snapshots a post, term, or Elementor page before your agent updates, trashes, deletes, or edits it — this happens at the plugin level regardless of what the agent does or forgets to do. You can restore any individual snapshot, or undo an entire session (every post, term, and Elementor page it touched) in one click from the Snapshots page.
 
 = What happens if my AI agent sends the same write request twice? =
 
 Pass an `"idempotency_key"` in the request arguments. If AICOM sees the same key again — from a dropped connection, a retry, or a duplicate send — it returns the original result instead of repeating the action, so you never end up with two copies of the same post from one intended change.
 
-= Is it reliable enough for automation? =
-
-Yes. AICOM speaks strict MCP JSON-RPC: every successful call returns a `content` field for full client compatibility, protocol errors use standard integer codes, and errors from a tool that actually ran are reported as `isError` so your agent can see and react to them. Together with idempotency keys and dry runs, this makes automated workflows predictable.
-
-= Does it work with small or local AI models? =
-
-Yes. AICOM is built to stay usable for smaller, local or context-constrained models:
-
-* **`tools/search`** — keyword search over tool names and descriptions that understands full-sentence questions, common synonyms (shop → WooCommerce, translate → Polylang/WPML), typos and plurals.
-* **`tools/describe`** — fetch one tool's full parameter schema on demand, so a model never has to load the whole tool catalog.
-* **Compact Tool List** (per API key) — an optional setting that strips parameter descriptions from `tools/list` to cut context size by roughly a third, while keeping every parameter's name, type and whether it's required.
-* **Scoped discovery** — `tools/list` only shows the tools a key can actually call.
-
-= Is it compatible with WooCommerce, Elementor, Polylang, WPML, Yoast, and SEOPress? =
-
-Yes. Each plugin's tools are loaded automatically only if the corresponding plugin is active, and an agent only sees the tools its key is allowed to use. If WooCommerce is not installed, no WooCommerce tools appear in the tool list or audit log. Polylang and WPML can't both be meaningfully active on the same install (they're alternative translation plugins), but AICOM detects whichever one you're running and exposes the matching tools automatically — same for Yoast vs. SEOPress.
-
-= Does it work without mod_rewrite or pretty permalinks? =
-
-Yes. The fallback endpoint `/?aicom=1` works on any server configuration, with or without pretty permalinks or Apache mod_rewrite.
-
 = Does it log what AI agents do? =
 
-Yes. Every request is logged with timestamp, remote IP, API key label, tool name, parameters, result summary, and response duration, grouped into sessions. The log is on the **AICOM → Activity** page and can be filtered by date, key, tool, result, IP address or session.
+Yes. Every request is logged to the audit log with timestamp, remote IP, API key label, tool name, parameters, result summary, and response duration. The log is accessible from **AICOM → Audit Logs** and can be filtered by date, key, or tool name.
 
 = What is MCP (Model Context Protocol)? =
 
@@ -167,69 +196,16 @@ Yes, completely free and open source under the GPL-2.0-or-later license.
 
 Yes. Each API key has an optional IP allowlist. If set, requests from any other IP will be rejected even if the key is valid.
 
-== External services ==
-
-AICOM connects to one external service, and only if a site administrator chooses to: **AICOMBase** (https://aicombase.com), an optional dashboard for monitoring, audits and centrally managed AI work across several sites. Nothing is sent until an administrator clicks **Connect** on the **AICOM → AICOMBase** page and confirms the connection in AICOMBase. After that:
-
-* AICOM regularly sends AICOMBase the site's address; the AICOM, WordPress and PHP versions; health and lock status; the list of AI tools available on the site and which of them AICOMBase may use; AICOM's activity log entries; and security-relevant changes (for example a plugin activated or a theme switched).
-* When AICOMBase runs an inspection, the site also sends its plugins and theme with their versions, its security settings and the number of administrator accounts (not who they are).
-* No passwords and no API keys are sent.
-* When AICOMBase asks the site to run a task, the task's result is sent back. A task that reads content (for example a post) sends that content.
-* AICOMBase can wake the site to pick up queued work sooner.
-
-You can pause or disconnect at any time from the AICOMBase page; disconnecting stops all communication. AICOMBase terms of service: https://aicombase.com/terms — privacy policy: https://aicombase.com/privacy
-
 == Screenshots ==
 
-1. **Dashboard** — Pick a role for your AI assistant (drafts content, polishes SEO, keeps the media library tidy, designs Elementor pages, manages your shop, or just watches) and AICOM creates a key with the right permissions. Below: today's activity, lock controls and active integrations.
-2. **Manage API Keys** — Start from a preset or choose individual permissions, each marked by risk. Optional IP allowlist, working hours, dry-run-only mode and expiry date.
-3. **Activity** — Every AI session with its key, time and result, a chart of activity by type of action, and each step inside a session. Sessions with snapshots can be undone with one click.
-4. **Safety** — Make the site read-only for AI (Soft Lock) or freeze it (Hard Lock) with one click, or lock it automatically outside your working hours.
-5. **Capabilities** — Everything your AI can do on this site, grouped by job. Integrations switch on automatically for the plugins you use.
-6. **Snapshots** — Content is backed up before your AI changes it. Undo a whole session with **Restore session**, or browse every snapshot.
-7. **Welcome wizard** — Two questions to get started: which AI you use (or AICOMBase), and what it should be allowed to do.
+1. **Dashboard** — Real-time server status, MCP endpoint URL, lock state indicator, today's request count broken down by result, and list of active modules.
+2. **API Keys** — Generate keys with granular scopes (read, write, manage per module), optional IP allowlist, expiry date, and scope presets. View all keys with last-used date and status.
+3. **Audit Logs** — Full request history grouped into named sessions, with a per-day activity chart colour-coded by tool class. Filter by date, key, tool, or session. One-click session restore.
+4. **Safety Controls** — Soft Lock, Hard Lock, and Working Hours Schedule. Set which days and hours agents are allowed to operate; outside those hours the site locks automatically. Includes the full Lock Permission Matrix.
+5. **Modules** — Overview cards for all active modules (WordPress Core, Media, Users, Backup, Sessions, Accessibility, Skills, WooCommerce, Elementor, Polylang, WPML, Yoast, SEOPress, Clautron) with status and registered tools.
+6. **Backups** — Overview of all post, term, and Elementor page snapshots created automatically before AI agent edits: total count, storage used, activity by period, and auto-cleanup status. The Sessions with Snapshots panel lists every session with a one-click **Restore session** button; the Backup Snapshots tab lists every individual snapshot with its session, tool class, and a one-click restore button.
 
 == Changelog ==
-
-= 3.25.0 =
-
-* New: almost everything an AI changes through AICOM can now be undone exactly. Each change is recorded as it is made, and Restore session puts back just that: posts, pages, products, menus, users, settings, SEO fields, Polylang and WPML translations, Elementor, Skills and files. 101 of 119 tools can be undone in full, and when one can't (an email was sent, a file is too large to keep), its result says why.
-* New: Undo never overwrites a person's work. Anything someone changed after the AI is left as it is and listed when the session is restored.
-* New: AI agents are told when a page is built with Elementor, and warned when they change text visitors won't see there, with the tools to use instead.
-* Improved: the Content Assistant key preset also covers the content side of the page builder, shop, SEO and translation plugins AICOM works with. Sites connected to AICOMBase tell it what they support, show notes under task results, and notify the owner about things like a deactivated plugin or snapshots deleted by the cleanup.
-* Fixed: a dry run that would have changed something anyway is put back at once and refused; list tools no longer accept -1 to return everything; and smaller fixes.
-
-= 3.24.4 =
-
-* Privacy: AICOM's admin pages no longer load fonts from Google Fonts. The fonts now ship with the plugin, so opening an AICOM page sends no request to a third party.
-* Improved: in the welcome wizard, AICOMBase is one of the choices, marked "No key needed", and the duplicate "Something else" option is gone — "General" already works with any MCP client.
-* Fixed: the AICOMBase page said no site content is ever sent. Content is sent only as the result of a task AICOMBase asks the site to run, and only what that task reads — the page now says so, as does the new External services section of this readme.
-
-= 3.24.3 =
-
-* New: AI agents allowed to manage Clautron ("Edit Clautron blueprints") can now add custom CSS and JavaScript through Clautron — for example a cookie-consent snippet or inline styles. AICOM grants WordPress's unfiltered_html only for the duration of such a call and only to keys with that permission; WordPress still refuses it on multisite and where DISALLOW_UNFILTERED_HTML is set. The permission's description on the API Keys page now says so — untick it on keys that shouldn't add code to the site.
-
-= 3.24.2 =
-
-* New: AICOMBase is an option in the welcome wizard. Picking it skips creating an API key and takes you straight to connecting the site — AICOMBase pairs with the site itself, so there is no key to copy.
-* New: when a plugin that extends AICOM through WordPress Abilities is installed (Clautron), AI agents are told what it adds, in that plugin's own words, and which of its read-only tools to start exploring with — in aicom.recipes and, for AICOMBase, as that capability's description. Nothing is said about a plugin that isn't installed.
-
-= 3.24.1 =
-
-* Fixed: reading a post or page through AICOM (wp.posts.get) left out its text for AICOMBase and in the structured result MCP clients receive — only the title and details came through. Long pages now come through too: a result is cut only above 200 KB, and then only its long text fields, which are marked as shortened.
-* Fixed: restoring a post, page or WooCommerce product from the trash brought it back as a draft (WordPress's default since 5.6), so a published page went offline. It now comes back with the status it had before.
-* New: Restore session also undoes pages and posts the session created (they go to the trash, where they can still be recovered) and puts a post the session brought back from the trash back there.
-* Fixed: moving a post to the trash when it is already there now succeeds instead of reporting an error.
-* Fixed: a request from AICOMBase that arrived while the site was still busy with a previous check could wait until the next scheduled check; the plugin now tries again within seconds.
-
-= 3.24.0 =
-
-* New: "Disable XML-RPC" on the Safety page, on its own, without turning on AICOM-Only Mode — xmlrpc.php then answers 403. AI agents can read and change it with the new wp.security.xmlrpc.get / wp.security.xmlrpc.set tools (new permission "Security hardening switches"), and AICOMBase offers it as the one-click fix for "XML-RPC endpoint enabled", with Undo. It refuses while Jetpack is active, since Jetpack needs XML-RPC.
-* New: plugins that describe their own operations as WordPress Abilities can publish them as AICOM tools, with no AICOM update for each new operation. Opt-in per plugin; Clautron 1.4 is the first. Needs WordPress 7.1 — on older WordPress nothing changes. Keys, scopes, sessions, locks and the audit log apply to these tools like to any other.
-* New: Restore session also puts back settings changed in the session, and undoes changes made through a plugin's abilities when the plugin says how (for example, deactivating a Clautron capability it installed).
-* Fixed: Restore session could apply several changes made within the same second in the wrong order and leave the wrong value in place.
-* Fixed: when an admin had saved the list of permissions AICOMBase may use, permissions added in later versions were refused. New permissions now follow the default (allowed unless critical); what the admin unticked stays off.
-* Fixed: the Safety page still said AICOM-Only Mode refuses anonymous writes, which stopped being true in 3.23.2.
 
 = 3.23.2 =
 
@@ -618,24 +594,6 @@ You can pause or disconnect at any time from the AICOMBase page; disconnecting s
 * Admin UI: Dashboard, API Keys, Audit Logs, Safety, Modules, Backups pages
 
 == Upgrade Notice ==
-
-= 3.25.0 =
-Most AI changes can now be undone exactly, without overwriting edits people made afterwards.
-
-= 3.24.4 =
-AICOM's admin pages no longer load fonts from Google — nothing is requested from a third party when you open them.
-
-= 3.24.3 =
-Keys with "Edit Clautron blueprints" can now add custom CSS and JavaScript through Clautron. Review that permission on your keys.
-
-= 3.24.2 =
-Connect to AICOMBase straight from the welcome wizard; AI agents now learn what Clautron adds when it's installed.
-
-= 3.24.1 =
-Recommended: posts read through AICOM now include their text, and pages restored from the trash stay published.
-
-= 3.24.0 =
-Adds Disable XML-RPC and the tools behind AICOMBase's one-click security fixes, with Undo.
 
 = 3.23.2 =
 Recommended for every site: with AICOM-Only Mode on, Contact Form 7 forms and the WooCommerce cart and checkout were blocked. This also delivers the 3.23.0 and 3.23.1 fixes to sites that never got them.
