@@ -12,12 +12,6 @@ $skip_form_url  = admin_url( 'admin-post.php' );
 // Client cards. The wizard saves the chosen one to localStorage so the
 // key-created modal pre-selects it at the end.
 $clients = [
-    // Not an MCP client: picking it skips the key step and goes to the AICOMBase connect page (pairing, no key to copy).
-    'aicombase' => [
-        'name' => __( 'AICOMBase', 'aicom' ),
-        'tag'  => __( 'Audits, one-click fixes and AI work for all your sites in one place — connect once, no key to copy', 'aicom' ),
-        'base' => true,
-    ],
     'general' => [
         'name'        => __( 'General', 'aicom' ),
         'tag'         => __( 'Works with any MCP-aware agent', 'aicom' ),
@@ -39,9 +33,12 @@ $clients = [
         'name' => __( 'ChatGPT (Custom GPT)', 'aicom' ),
         'tag'  => __( 'OpenAI Actions', 'aicom' ),
     ],
-    'generic' => [
-        'name' => __( 'Something else', 'aicom' ),
-        'tag'  => __( 'Any MCP-aware client', 'aicom' ),
+    // Last card, in place of a generic "Something else" (General already covers any MCP client). Not an MCP client:
+    // picking it skips the key step and goes to the AICOMBase connect page (pairing, no key to copy).
+    'aicombase' => [
+        'name' => __( 'AICOMBase', 'aicom' ),
+        'tag'   => __( 'Audits, fixes and AI work for all your sites', 'aicom' ),
+        'badge' => __( 'No key needed', 'aicom' ), // a fact, not a ranking: AICOMBase pairs with the site
     ],
 ];
 
@@ -75,9 +72,11 @@ $gentle_presets = array_intersect_key(
 
         <div class="aicom-onboarding-clients" id="aicom-onboarding-clients">
             <?php foreach ( $clients as $key => $c ) : ?>
-                <button type="button" class="aicom-onboarding-client<?php echo ! empty( $c['recommended'] ) ? ' is-recommended' : ''; ?><?php echo ! empty( $c['base'] ) ? ' is-base' : ''; ?>" data-client="<?php echo esc_attr( $key ); ?>"<?php echo ! empty( $c['recommended'] ) ? ' data-recommended="1"' : ''; ?>>
+                <button type="button" class="aicom-onboarding-client<?php echo ! empty( $c['recommended'] ) ? ' is-recommended' : ''; ?>" data-client="<?php echo esc_attr( $key ); ?>"<?php echo ! empty( $c['recommended'] ) ? ' data-recommended="1"' : ''; ?>>
                     <?php if ( ! empty( $c['recommended'] ) ) : ?>
                         <span class="aicom-onboarding-client-badge"><?php esc_html_e( 'Recommended', 'aicom' ); ?></span>
+                    <?php elseif ( ! empty( $c['badge'] ) ) : ?>
+                        <span class="aicom-onboarding-client-badge"><?php echo esc_html( $c['badge'] ); ?></span>
                     <?php endif; ?>
                     <span class="aicom-onboarding-client-name"><?php echo esc_html( $c['name'] ); ?></span>
                     <span class="aicom-onboarding-client-tag"><?php echo esc_html( $c['tag'] ); ?></span>
