@@ -10,12 +10,14 @@ class AICOM_Module_Polylang extends AICOM_Module_Base {
     }
 
     public function register_tools(): void {
-        $dep    = 'polylang';
-        $scopes = 'manage.polylang';
+        $dep      = 'polylang';
+        $read     = 'read.polylang';
+        $manage   = 'manage.polylang';
+        $settings = 'manage.polylang.settings';
 
         $this->register( 'pll.languages.list', [
             'class'           => 'discovery',
-            'required_scopes' => [ 'read.wp', $scopes ],
+            'required_scopes' => [ 'read.wp', $read ],
             'dependency'      => $dep,
             'description'     => 'List all registered Polylang languages.',
             'input_schema'    => [],
@@ -24,7 +26,7 @@ class AICOM_Module_Polylang extends AICOM_Module_Base {
 
         $this->register( 'pll.post.get_language', [
             'class'           => 'read',
-            'required_scopes' => [ 'read.wp', $scopes ],
+            'required_scopes' => [ 'read.wp', $read ],
             'dependency'      => $dep,
             'description'     => 'Get the language of a post.',
             'input_schema'    => [
@@ -35,9 +37,17 @@ class AICOM_Module_Polylang extends AICOM_Module_Base {
 
         $this->register( 'pll.post.set_language', [
             'class'           => 'write',
-            'required_scopes' => [ 'write.wp.posts', $scopes ],
+            'required_scopes' => [ 'write.wp.posts', $manage ],
             'dependency'      => $dep,
-            'description'     => 'Set the language of a post.',
+            'description'     => 'Set the language of a post. Step 2 of the full translation workflow: '
+                . '(1) create the translated post as a draft with wp.posts.create, '
+                . '(2) set its language with this tool, '
+                . '(3) link it to the source post with pll.post.link_translation, '
+                . '(4) assign the translated category with wp.terms.assign_to_post, '
+                . '(5) set the featured image with media.set_featured, '
+                . '(6) verify with wp.posts.get and pll.post.get_translations. '
+                . 'Response includes persisted/verified so you can confirm the language actually stuck. '
+                . 'Example: {"post_id": 456, "language": "en"}',
             'input_schema'    => [
                 'post_id'  => [ 'type' => 'integer', 'required' => true ],
                 'language' => [ 'type' => 'string',  'required' => true, 'description' => 'Language slug (e.g. "en", "ro").' ],
@@ -47,7 +57,7 @@ class AICOM_Module_Polylang extends AICOM_Module_Base {
 
         $this->register( 'pll.post.get_translations', [
             'class'           => 'read',
-            'required_scopes' => [ 'read.wp', $scopes ],
+            'required_scopes' => [ 'read.wp', $read ],
             'dependency'      => $dep,
             'description'     => 'Get all translations linked to a post.',
             'input_schema'    => [
@@ -58,9 +68,13 @@ class AICOM_Module_Polylang extends AICOM_Module_Base {
 
         $this->register( 'pll.post.link_translation', [
             'class'           => 'admin_sensitive',
-            'required_scopes' => [ 'write.wp.posts', $scopes ],
+            'required_scopes' => [ 'write.wp.posts', $manage ],
             'dependency'      => $dep,
-            'description'     => 'Link posts as translations. Pass translations as {"en": 123, "ro": 456, "uk": 789}. Existing group members not mentioned are preserved.',
+            'description'     => 'Link posts as translations — step 3 of the translation workflow (both posts must '
+                . 'already have their language set via pll.post.set_language). Pass translations as '
+                . '{"en": 123, "ro": 456, "uk": 789}. Existing group members not mentioned are preserved. '
+                . 'Requires confirm=true. Response includes persisted/verified re-read from the group. '
+                . 'Example: {"translations": {"ro": 11432, "en": 11435}, "confirm": true}',
             'input_schema'    => [
                 'translations' => [ 'type' => 'object', 'required' => true, 'description' => 'Map of language_slug => post_id for all translations to link.' ],
                 'confirm'      => [ 'type' => 'boolean', 'required' => true, 'description' => 'Must be true to execute.' ],
@@ -70,9 +84,10 @@ class AICOM_Module_Polylang extends AICOM_Module_Base {
 
         $this->register( 'pll.post.unlink_translation', [
             'class'           => 'admin_sensitive',
-            'required_scopes' => [ 'write.wp.posts', $scopes ],
+            'required_scopes' => [ 'write.wp.posts', $manage ],
             'dependency'      => $dep,
-            'description'     => 'Unlink a post from its translations group (confirm=true required).',
+            'description'     => 'Unlink a post from its translations group (confirm=true required). '
+                . 'Example: {"post_id": 456, "confirm": true}',
             'input_schema'    => [
                 'post_id' => [ 'type' => 'integer', 'required' => true ],
                 'confirm' => [ 'type' => 'boolean', 'required' => true, 'description' => 'Must be true to execute.' ],
@@ -82,7 +97,7 @@ class AICOM_Module_Polylang extends AICOM_Module_Base {
 
         $this->register( 'pll.term.get_language', [
             'class'           => 'read',
-            'required_scopes' => [ 'read.wp', $scopes ],
+            'required_scopes' => [ 'read.wp', $read ],
             'dependency'      => $dep,
             'description'     => 'Get the language of a term.',
             'input_schema'    => [
@@ -93,9 +108,11 @@ class AICOM_Module_Polylang extends AICOM_Module_Base {
 
         $this->register( 'pll.term.set_language', [
             'class'           => 'write',
-            'required_scopes' => [ 'manage.taxonomies', $scopes ],
+            'required_scopes' => [ 'manage.taxonomies', $settings ],
             'dependency'      => $dep,
-            'description'     => 'Set the language of a term.',
+            'description'     => 'Set the language of a term (category/tag). Analogous to pll.post.set_language but '
+                . 'for taxonomy terms — set language first, then link with pll.term.link_translation. '
+                . 'Response includes persisted/verified. Example: {"term_id": 330, "language": "en"}',
             'input_schema'    => [
                 'term_id'  => [ 'type' => 'integer', 'required' => true ],
                 'language' => [ 'type' => 'string',  'required' => true, 'description' => 'Language slug (e.g. "en", "ro").' ],
@@ -105,7 +122,7 @@ class AICOM_Module_Polylang extends AICOM_Module_Base {
 
         $this->register( 'pll.term.get_translations', [
             'class'           => 'read',
-            'required_scopes' => [ 'read.wp', $scopes ],
+            'required_scopes' => [ 'read.wp', $read ],
             'dependency'      => $dep,
             'description'     => 'Get all term translations.',
             'input_schema'    => [
@@ -116,7 +133,7 @@ class AICOM_Module_Polylang extends AICOM_Module_Base {
 
         $this->register( 'pll.strings.list', [
             'class'           => 'read',
-            'required_scopes' => [ 'read.wp', $scopes ],
+            'required_scopes' => [ 'read.wp', $read ],
             'dependency'      => $dep,
             'description'     => 'List WordPress core strings with their current translations per language. Works on Polylang free and Pro.',
             'input_schema'    => [],
@@ -125,7 +142,7 @@ class AICOM_Module_Polylang extends AICOM_Module_Base {
 
         $this->register( 'pll.string.get', [
             'class'           => 'read',
-            'required_scopes' => [ 'read.wp', $scopes ],
+            'required_scopes' => [ 'read.wp', $read ],
             'dependency'      => $dep,
             'description'     => 'Get a WordPress core string and all its Polylang translations. Use wp_option (e.g. "blogdescription") or name+group.',
             'input_schema'    => [
@@ -138,10 +155,13 @@ class AICOM_Module_Polylang extends AICOM_Module_Base {
 
         $this->register( 'pll.string.set', [
             'class'            => 'write',
-            'required_scopes'  => [ 'write.wp.posts', $scopes ],
+            'required_scopes'  => [ 'write.wp.posts', $settings ],
             'supports_dry_run' => true,
             'dependency'       => $dep,
-            'description'      => 'Set the Polylang translation of a string for a specific language. Works on free and Pro. Use wp_option for WordPress core strings.',
+            'description'      => 'Set the Polylang translation of a string for a specific language. Works on free and Pro. '
+                . 'Use wp_option for WordPress core strings. Response includes persisted/verified, re-read from the '
+                . 'database (not the value just written) so a failed save is never reported as success. '
+                . 'Example: {"wp_option": "blogdescription", "language": "ro", "translation": "Sit tradus"}',
             'input_schema'     => [
                 'wp_option'   => [ 'type' => 'string', 'description' => 'WP option name to translate: blogname, blogdescription, date_format, time_format.' ],
                 'name'        => [ 'type' => 'string', 'description' => 'Polylang string name (alternative to wp_option, requires pll_get_strings — Polylang Pro).' ],
@@ -154,14 +174,54 @@ class AICOM_Module_Polylang extends AICOM_Module_Base {
 
         $this->register( 'pll.term.link_translation', [
             'class'           => 'admin_sensitive',
-            'required_scopes' => [ 'manage.taxonomies', $scopes ],
+            'required_scopes' => [ 'manage.taxonomies', $settings ],
             'dependency'      => $dep,
-            'description'     => 'Link terms as translations. Pass translations as {"en": 5, "ro": 8, "uk": 11}. Existing group members not mentioned are preserved.',
+            'description'     => 'Link terms as translations (both terms must already have their language set via '
+                . 'pll.term.set_language). Pass translations as {"en": 5, "ro": 8, "uk": 11}. Existing group members '
+                . 'not mentioned are preserved. Requires confirm=true. Response includes persisted/verified. '
+                . 'Example: {"translations": {"ro": 330, "en": 331}, "confirm": true}',
             'input_schema'    => [
                 'translations' => [ 'type' => 'object', 'required' => true, 'description' => 'Map of language_slug => term_id for all translations to link.' ],
                 'confirm'      => [ 'type' => 'boolean', 'required' => true, 'description' => 'Must be true to execute.' ],
             ],
             'handler'         => [ $this, 'handle_term_link_translation' ],
+        ] );
+
+        $this->register( 'pll.create_bilingual_pair', [
+            'class'            => 'write',
+            'required_scopes'  => [ 'write.wp.posts', $manage ],
+            'dependency'       => $dep,
+            'supports_dry_run' => true,
+            'description'      => 'Atomic composite tool for the full translation workflow in one call. Two modes: '
+                . '(1) pass source_post_id to translate an existing post — its language is read automatically via '
+                . 'Polylang; or (2) omit source_post_id and pass source_language + source_post_title (+ optional '
+                . 'source_post_content/excerpt/name) to create BOTH the source post and its translation from '
+                . 'scratch in one call. Either way this creates the target draft, sets its language, links it to '
+                . 'the source as a translation, optionally assigns a category and featured image, then re-reads '
+                . 'and verifies every step. Never publishes — both posts are always created/left as drafts. If '
+                . 'category_id or featured_media_id is given but the key lacks manage.taxonomies/manage.media, '
+                . 'that specific step is skipped (not failed) and reported in pending_steps. '
+                . 'Example (existing source): {"source_post_id": 11432, "target_language": "en", '
+                . '"post_title": "...", "post_content": "...", "category_id": 330, "featured_media_id": 11433}. '
+                . 'Example (from scratch): {"source_language": "ro", "source_post_title": "...", '
+                . '"target_language": "en", "post_title": "..."}',
+            'input_schema'     => [
+                'source_post_id'      => [ 'type' => 'integer', 'description' => 'Existing post to translate from — its language is read automatically via Polylang. Omit this and use source_language + source_post_title instead to create both posts from scratch.' ],
+                'source_language'     => [ 'type' => 'string',  'description' => 'Language slug for a NEW source post (e.g. "ro"). Only used, and required, when source_post_id is omitted.' ],
+                'source_post_title'   => [ 'type' => 'string',  'description' => 'Title for the new source post. Required when source_post_id is omitted.' ],
+                'source_post_content' => [ 'type' => 'string',  'description' => 'Content for the new source post (from-scratch mode only).' ],
+                'source_post_excerpt' => [ 'type' => 'string',  'description' => 'Excerpt for the new source post (from-scratch mode only).' ],
+                'source_post_name'    => [ 'type' => 'string',  'description' => 'URL slug for the new source post (from-scratch mode only).' ],
+                'target_language'     => [ 'type' => 'string',  'required' => true, 'description' => 'Language slug for the target-language draft (e.g. "en", "ro").' ],
+                'post_title'          => [ 'type' => 'string',  'required' => true, 'description' => 'Title for the target-language draft.' ],
+                'post_content'        => [ 'type' => 'string' ],
+                'post_excerpt'        => [ 'type' => 'string' ],
+                'post_name'           => [ 'type' => 'string',  'description' => 'URL slug for the target-language draft.' ],
+                'post_type'           => [ 'type' => 'string',  'description' => 'Post type for both posts. Defaults to the source post\'s existing type when source_post_id is given, or "post" in from-scratch mode.' ],
+                'category_id'         => [ 'type' => 'integer', 'description' => 'Category term ID (in the target language) to assign to the target draft. Requires manage.taxonomies — skipped, not failed, if the key lacks it.' ],
+                'featured_media_id'   => [ 'type' => 'integer', 'description' => 'Attachment ID to set as the featured image on the target draft. Requires manage.media — skipped, not failed, if the key lacks it.' ],
+            ],
+            'handler'          => [ $this, 'handle_create_bilingual_pair' ],
         ] );
     }
 
@@ -215,10 +275,24 @@ class AICOM_Module_Polylang extends AICOM_Module_Base {
             pll_set_post_language( $post_id, $lang );
         }
 
-        return $this->ok(
-            [ 'post_id' => $post_id, 'language' => $lang, 'updated' => true ],
-            [ 'target_type' => 'post', 'target_id' => $post_id ]
-        );
+        // Read-after-write: Polylang can silently no-op (e.g. post type not
+        // translatable) — confirm the language actually stuck.
+        $persisted = function_exists( 'pll_get_post_language' ) ? pll_get_post_language( $post_id ) : null;
+        $verified  = $persisted === $lang;
+
+        $data = [
+            'post_id'   => $post_id,
+            'language'  => $lang,
+            'updated'   => $verified,
+            'requested' => $lang,
+            'persisted' => $persisted,
+            'verified'  => $verified,
+        ];
+        if ( ! $verified ) {
+            $data['warning'] = "Post language is '$persisted' after the write, not '$lang'.";
+        }
+
+        return $this->ok( $data, [ 'target_type' => 'post', 'target_id' => $post_id ] );
     }
 
     public function handle_post_get_translations( array $args, array $key_record, bool $dry_run ): array {
@@ -272,10 +346,28 @@ class AICOM_Module_Polylang extends AICOM_Module_Base {
             pll_save_post_translations( $merged );
         }
 
-        return $this->ok(
-            [ 'linked' => true, 'group' => $merged ],
-            [ 'target_type' => 'pll_translation', 'target_id' => implode( '-', array_values( $merged ) ) ]
-        );
+        // Read-after-write: confirm the group actually persisted as requested —
+        // Polylang can drop an entry if that post's language doesn't match the
+        // slug it was linked under.
+        $persisted = [];
+        if ( function_exists( 'pll_get_post_translations' ) ) {
+            $anchor_id = reset( $merged );
+            $persisted = $anchor_id ? pll_get_post_translations( $anchor_id ) : [];
+        }
+        $verified = empty( array_diff_assoc( $new_map, $persisted ) );
+
+        $data = [
+            'linked'    => $verified,
+            'group'     => $merged,
+            'requested' => $new_map,
+            'persisted' => $persisted,
+            'verified'  => $verified,
+        ];
+        if ( ! $verified ) {
+            $data['warning'] = 'Some requested translation links are not reflected after the write — check that each post is set to the matching language first.';
+        }
+
+        return $this->ok( $data, [ 'target_type' => 'pll_translation', 'target_id' => implode( '-', array_values( $merged ) ) ] );
     }
 
     public function handle_post_unlink_translation( array $args, array $key_record, bool $dry_run ): array {
@@ -296,10 +388,20 @@ class AICOM_Module_Polylang extends AICOM_Module_Base {
             }
         }
 
-        return $this->ok(
-            [ 'post_id' => $post_id, 'unlinked' => true ],
-            [ 'target_type' => 'post', 'target_id' => $post_id ]
-        );
+        $persisted = function_exists( 'pll_get_post_translations' ) ? pll_get_post_translations( $post_id ) : [];
+        $verified  = count( $persisted ) <= 1;
+
+        $data = [
+            'post_id'   => $post_id,
+            'unlinked'  => $verified,
+            'persisted' => $persisted,
+            'verified'  => $verified,
+        ];
+        if ( ! $verified ) {
+            $data['warning'] = 'Post is still linked to other translations after the write.';
+        }
+
+        return $this->ok( $data, [ 'target_type' => 'post', 'target_id' => $post_id ] );
     }
 
     // Returns a PLL_Language object by slug without relying on PLL()->model,
@@ -479,16 +581,29 @@ class AICOM_Module_Polylang extends AICOM_Module_Base {
         $mo->add_entry( $mo->make_entry( $original, (string) $translation ) );
         $mo->export_to_db( $lang_obj );
 
-        return $this->ok(
-            [
-                'label'       => $resolved['label'],
-                'original'    => $original,
-                'language'    => $language,
-                'translation' => $translation,
-                'updated'     => true,
-            ],
-            [ 'target_type' => 'pll_string', 'target_id' => $resolved['label'] . '/' . $language ]
-        );
+        // Read-after-write: re-import a fresh MO from the DB (not the $mo
+        // instance we just wrote, which would trivially "confirm" itself)
+        // and look up what actually landed.
+        $verify_mo = new PLL_MO();
+        $verify_mo->import_from_db( $lang_obj );
+        $persisted = $verify_mo->translate( $original );
+        $verified  = $persisted === (string) $translation;
+
+        $data = [
+            'label'       => $resolved['label'],
+            'original'    => $original,
+            'language'    => $language,
+            'translation' => $translation,
+            'updated'     => $verified,
+            'requested'   => (string) $translation,
+            'persisted'   => $persisted,
+            'verified'    => $verified,
+        ];
+        if ( ! $verified ) {
+            $data['warning'] = 'Translation does not match what was requested after re-reading it from the database.';
+        }
+
+        return $this->ok( $data, [ 'target_type' => 'pll_string', 'target_id' => $resolved['label'] . '/' . $language ] );
     }
 
     public function handle_term_get_language( array $args, array $key_record, bool $dry_run ): array {
@@ -522,10 +637,22 @@ class AICOM_Module_Polylang extends AICOM_Module_Base {
             pll_set_term_language( $term_id, $lang );
         }
 
-        return $this->ok(
-            [ 'term_id' => $term_id, 'language' => $lang, 'updated' => true ],
-            [ 'target_type' => 'term', 'target_id' => $term_id ]
-        );
+        $persisted = function_exists( 'pll_get_term_language' ) ? pll_get_term_language( $term_id ) : null;
+        $verified  = $persisted === $lang;
+
+        $data = [
+            'term_id'   => $term_id,
+            'language'  => $lang,
+            'updated'   => $verified,
+            'requested' => $lang,
+            'persisted' => $persisted,
+            'verified'  => $verified,
+        ];
+        if ( ! $verified ) {
+            $data['warning'] = "Term language is '$persisted' after the write, not '$lang'.";
+        }
+
+        return $this->ok( $data, [ 'target_type' => 'term', 'target_id' => $term_id ] );
     }
 
     public function handle_term_get_translations( array $args, array $key_record, bool $dry_run ): array {
@@ -577,9 +704,245 @@ class AICOM_Module_Polylang extends AICOM_Module_Base {
             pll_save_term_translations( $merged );
         }
 
+        $persisted = [];
+        if ( function_exists( 'pll_get_term_translations' ) ) {
+            $anchor_id = reset( $merged );
+            $persisted = $anchor_id ? pll_get_term_translations( $anchor_id ) : [];
+        }
+        $verified = empty( array_diff_assoc( $new_map, $persisted ) );
+
+        $data = [
+            'linked'    => $verified,
+            'group'     => $merged,
+            'requested' => $new_map,
+            'persisted' => $persisted,
+            'verified'  => $verified,
+        ];
+        if ( ! $verified ) {
+            $data['warning'] = 'Some requested translation links are not reflected after the write — check that each term is set to the matching language first.';
+        }
+
+        return $this->ok( $data, [ 'target_type' => 'pll_term_translation', 'target_id' => implode( '-', array_values( $merged ) ) ] );
+    }
+
+    public function handle_create_bilingual_pair( array $args, array $key_record, bool $dry_run ): array {
+        $source_post_id   = $this->require_int( $args, 'source_post_id' );
+        $source_language  = sanitize_key( $args['source_language'] ?? '' );
+        $source_title     = $this->require_string( $args, 'source_post_title' );
+        $target_language  = sanitize_key( $args['target_language'] ?? '' );
+        $title            = $this->require_string( $args, 'post_title' );
+        $from_scratch      = ! $source_post_id;
+
+        if ( ! $target_language || ! $title ) {
+            return $this->err( 'MISSING_PARAM', 'Parameters target_language and post_title are required', 'validation_failed' );
+        }
+        if ( $from_scratch && ( ! $source_language || ! $source_title ) ) {
+            return $this->err( 'MISSING_PARAM', 'source_post_id was omitted — provide source_language and source_post_title to create the source post from scratch instead', 'validation_failed' );
+        }
+
+        if ( ! function_exists( 'pll_get_post_language' ) || ! function_exists( 'pll_set_post_language' ) || ! function_exists( 'pll_save_post_translations' ) ) {
+            return $this->err( 'UNAVAILABLE', 'Required Polylang functions not available', 'error', 500 );
+        }
+
+        $post_type = sanitize_key( $args['post_type'] ?? '' );
+        $source_post = null;
+
+        if ( ! $from_scratch ) {
+            $source_post = get_post( $source_post_id );
+            if ( ! $source_post ) {
+                return $this->err( 'NOT_FOUND', "Source post $source_post_id not found", 'error', 404 );
+            }
+            $source_language = pll_get_post_language( $source_post_id );
+            if ( ! $source_language ) {
+                return $this->err( 'INVALID_PARAM', "Source post $source_post_id has no Polylang language set — set one with pll.post.set_language first", 'validation_failed' );
+            }
+            if ( ! $post_type ) {
+                $post_type = $source_post->post_type;
+            }
+        } elseif ( ! $post_type ) {
+            $post_type = 'post';
+        }
+
+        if ( $source_language === $target_language ) {
+            return $this->err( 'INVALID_PARAM', "target_language ($target_language) is the same as the source language ($source_language)", 'validation_failed' );
+        }
+        // Only check the source language's allowlist in from-scratch mode — that's the
+        // only case this tool actually SETS it. For an existing source post, the language
+        // was already established by a prior (separately-authorized) action; this tool is
+        // just reading and referencing it, not assigning it, so it shouldn't be re-gated here.
+        if ( $from_scratch && ! AICOM_Policy_Engine::check_language_allowlist( $key_record, $source_language ) ) {
+            return $this->err( 'DENIED_ALLOWLIST', "Language not in allowlist: $source_language", 'denied_allowlist', 403 );
+        }
+        if ( ! AICOM_Policy_Engine::check_language_allowlist( $key_record, $target_language ) ) {
+            return $this->err( 'DENIED_ALLOWLIST', "Language not in allowlist: $target_language", 'denied_allowlist', 403 );
+        }
+
+        if ( $dry_run ) {
+            return $this->ok( [
+                'dry_run'      => true,
+                'would_create' => [
+                    'mode'            => $from_scratch ? 'from_scratch' : 'from_existing_source',
+                    'source_post_id'  => $source_post_id,
+                    'source_language' => $source_language,
+                    'target_language' => $target_language,
+                    'post_type'       => $post_type,
+                    'post_title'      => $title,
+                ],
+            ] );
+        }
+
+        $completed_steps = [];
+        $pending_steps   = [];
+
+        // Step 0 (from-scratch mode only): create the source post itself first.
+        if ( $from_scratch ) {
+            $source_data = [
+                'post_title'   => sanitize_text_field( $source_title ),
+                'post_content' => wp_kses_post( $args['source_post_content'] ?? '' ),
+                'post_status'  => 'draft',
+                'post_type'    => $post_type,
+                'post_author'  => (int) ( $key_record['created_by_user_id'] ?? 0 ),
+            ];
+            if ( isset( $args['source_post_excerpt'] ) ) {
+                $source_data['post_excerpt'] = sanitize_text_field( $args['source_post_excerpt'] );
+            }
+            if ( isset( $args['source_post_name'] ) ) {
+                $source_data['post_name'] = sanitize_title( $args['source_post_name'] );
+            }
+
+            $source_post_id = wp_insert_post( $source_data, true );
+            if ( is_wp_error( $source_post_id ) ) {
+                return $this->err( 'WP_ERROR', 'Failed to create source post: ' . $source_post_id->get_error_message(), 'error', 500 );
+            }
+            $completed_steps[] = 'created_source_draft';
+
+            pll_set_post_language( $source_post_id, $source_language );
+            if ( pll_get_post_language( $source_post_id ) === $source_language ) {
+                $completed_steps[] = 'set_source_language';
+            } else {
+                $pending_steps[] = [ 'step' => 'set_source_language', 'reason' => "Source language did not persist as $source_language" ];
+            }
+        }
+
+        // Step 1: create the target-language draft — always draft, never publishes.
+        $post_data = [
+            'post_title'   => sanitize_text_field( $title ),
+            'post_content' => wp_kses_post( $args['post_content'] ?? '' ),
+            'post_status'  => 'draft',
+            'post_type'    => $post_type,
+            'post_author'  => (int) ( $key_record['created_by_user_id'] ?? 0 ),
+        ];
+        if ( isset( $args['post_excerpt'] ) ) {
+            $post_data['post_excerpt'] = sanitize_text_field( $args['post_excerpt'] );
+        }
+        if ( isset( $args['post_name'] ) ) {
+            $post_data['post_name'] = sanitize_title( $args['post_name'] );
+        }
+
+        $new_post_id = wp_insert_post( $post_data, true );
+        if ( is_wp_error( $new_post_id ) ) {
+            return $this->err( 'WP_ERROR', $new_post_id->get_error_message(), 'error', 500 );
+        }
+        $completed_steps[] = 'created_draft';
+
+        // Step 2: set language
+        pll_set_post_language( $new_post_id, $target_language );
+        $persisted_language = pll_get_post_language( $new_post_id );
+        if ( $persisted_language === $target_language ) {
+            $completed_steps[] = 'set_language';
+        } else {
+            $pending_steps[] = [ 'step' => 'set_language', 'reason' => "Language did not persist as $target_language (got " . ( $persisted_language ?: 'none' ) . ')' ];
+        }
+
+        // Step 3: link translation — preserve any other languages already in the source's group.
+        $translations = [ $source_language => $source_post_id, $target_language => $new_post_id ];
+        if ( function_exists( 'pll_get_post_translations' ) ) {
+            foreach ( pll_get_post_translations( $source_post_id ) as $lang => $pid ) {
+                if ( ! isset( $translations[ $lang ] ) ) {
+                    $translations[ $lang ] = $pid;
+                }
+            }
+        }
+        pll_save_post_translations( $translations );
+        $persisted_translations = function_exists( 'pll_get_post_translations' ) ? pll_get_post_translations( $new_post_id ) : [];
+        if ( ( $persisted_translations[ $source_language ] ?? null ) === $source_post_id ) {
+            $completed_steps[] = 'linked_translation';
+        } else {
+            $pending_steps[] = [ 'step' => 'linked_translation', 'reason' => 'Translation link not confirmed after write' ];
+        }
+
+        // Step 4: assign category — optional, gracefully skipped (not failed) without manage.taxonomies.
+        $category_result = null;
+        if ( isset( $args['category_id'] ) ) {
+            $category_id = (int) $args['category_id'];
+            if ( ! empty( AICOM_Auth::missing_scopes( $key_record, [ 'manage.taxonomies' ] ) ) ) {
+                $pending_steps[] = [ 'step' => 'assigned_category', 'reason' => 'INSUFFICIENT_SCOPE: manage.taxonomies not granted to this key' ];
+            } else {
+                wp_set_post_terms( $new_post_id, [ $category_id ], 'category', false );
+                $persisted_terms  = wp_get_post_terms( $new_post_id, 'category', [ 'fields' => 'ids' ] );
+                $persisted_terms  = is_wp_error( $persisted_terms ) ? [] : array_map( 'intval', $persisted_terms );
+                $category_result  = [ 'requested' => $category_id, 'persisted' => $persisted_terms ];
+                if ( in_array( $category_id, $persisted_terms, true ) ) {
+                    $completed_steps[] = 'assigned_category';
+                } else {
+                    $pending_steps[] = [ 'step' => 'assigned_category', 'reason' => "Category $category_id not present after write — check the taxonomy allowlist or a Polylang category-language mapping" ];
+                }
+            }
+        }
+
+        // Step 5: featured image — optional, gracefully skipped (not failed) without manage.media.
+        $featured_result = null;
+        if ( isset( $args['featured_media_id'] ) ) {
+            $media_id = (int) $args['featured_media_id'];
+            if ( ! empty( AICOM_Auth::missing_scopes( $key_record, [ 'manage.media' ] ) ) ) {
+                $pending_steps[] = [ 'step' => 'set_featured_image', 'reason' => 'INSUFFICIENT_SCOPE: manage.media not granted to this key' ];
+            } else {
+                set_post_thumbnail( $new_post_id, $media_id );
+                $persisted_thumb = (int) get_post_thumbnail_id( $new_post_id );
+                $featured_result = [ 'requested' => $media_id, 'persisted' => $persisted_thumb ];
+                if ( $persisted_thumb === $media_id ) {
+                    $completed_steps[] = 'set_featured_image';
+                } else {
+                    $pending_steps[] = [ 'step' => 'set_featured_image', 'reason' => "Featured image is $persisted_thumb after the write, not $media_id" ];
+                }
+            }
+        }
+
+        // Step 6: verify — always runs, reflects the true final state of everything above.
+        $final_post = get_post( $new_post_id );
+        $completed_steps[] = 'verified';
+
+        $result = [
+            'success'         => true,
+            'partial'         => ! empty( $pending_steps ),
+            'mode'            => $from_scratch ? 'from_scratch' : 'from_existing_source',
+            'post_id'         => $new_post_id,
+            'source_post_id'  => $source_post_id,
+            'source_language' => $source_language,
+            'target_language' => $target_language,
+            'post_type'       => $post_type,
+            'status'          => $final_post->post_status,
+            'edit_url'        => get_edit_post_link( $new_post_id, 'raw' ),
+            'view_url'        => get_permalink( $new_post_id ),
+            'translations'    => $persisted_translations,
+            'completed_steps' => $completed_steps,
+            'pending_steps'   => $pending_steps,
+            'verified'        => empty( $pending_steps ),
+        ];
+        if ( $from_scratch ) {
+            $result['source_edit_url'] = get_edit_post_link( $source_post_id, 'raw' );
+            $result['source_view_url'] = get_permalink( $source_post_id );
+        }
+        if ( $category_result !== null ) {
+            $result['category'] = $category_result;
+        }
+        if ( $featured_result !== null ) {
+            $result['featured_image'] = $featured_result;
+        }
+
         return $this->ok(
-            [ 'linked' => true, 'group' => $merged ],
-            [ 'target_type' => 'pll_term_translation', 'target_id' => implode( '-', array_values( $merged ) ) ]
+            $result,
+            [ 'target_type' => 'post', 'target_id' => $new_post_id, 'summary' => [ 'created_bilingual_pair' => true ] ]
         );
     }
 }

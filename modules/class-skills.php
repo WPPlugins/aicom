@@ -208,6 +208,19 @@ class AICOM_Module_Skills extends AICOM_Module_Base {
             ],
             'handler' => [ $this, 'handle_suggestions_setting' ],
         ] );
+
+        $this->register( 'aicom.recipes', [
+            'class'           => 'discovery',
+            'required_scopes' => [],
+            'description'     => 'Returns step-by-step recipes for tasks you can perform with YOUR key\'s permissions. Always filtered to what your key can actually do. Pass a task keyword to filter (e.g. "create post", "translate", "woocommerce product"). Leave empty to list all available recipes for your key.',
+            'input_schema'    => [
+                'task' => [
+                    'type'        => 'string',
+                    'description' => 'Keyword describing what you want to do (e.g. "create post", "translate", "product", "seo"). Optional — omit to list all recipes available to your key.',
+                ],
+            ],
+            'handler' => [ $this, 'handle_recipes' ],
+        ] );
     }
 
     // ── Handlers ──────────────────────────────────────────────────────────────
@@ -323,7 +336,19 @@ class AICOM_Module_Skills extends AICOM_Module_Base {
             [
                 'target_type' => 'skill',
                 'target_id'   => (string) $skill['id'],
-                'summary'     => [ 'action' => 'run_skill', 'slug' => $skill['slug'], 'version' => $skill['version'] ],
+                // Deliberately no 'summary' here: unlike a write confirmation
+                // ("created: true"), the full result IS the payload the model
+                // needs to execute — steps/rules/input_schema/permissions.
+                // With a summary set, content[0].text collapses to a one-line
+                // label ("action: run_skill, slug: ...") and the actual
+                // workflow only reaches structuredContent, which a client
+                // only gets if it negotiated a protocol version that
+                // supports it. A strict content-only client (e.g. a Pydantic
+                // CallToolResult model with extra='ignore') would then see
+                // the label and nothing else. Omitting summary makes
+                // summarize_result() fall back to JSON-encoding the whole
+                // result into content[0].text, so the workflow is always
+                // there regardless of protocol version or client leniency.
             ]
         );
     }
@@ -593,6 +618,31 @@ class AICOM_Module_Skills extends AICOM_Module_Base {
                 'summary'     => [ 'action' => 'propose_skill_update', 'slug' => $original['slug'] ],
             ]
         );
+    }
+
+    public function handle_recipes( array $args, array $key_record ): array {
+        $task    = trim( (string) ( $args['task'] ?? '' ) );
+        $recipes = $task
+            ? AICOM_Recipes::get_for_key( $task, $key_record )
+            : AICOM_Recipes::all_for_key( $key_record );
+
+        // Plugins installed here that add more than AICOM's own tools (e.g. new site features), described by the
+        // plugins themselves — only when there are some, and only the tools this key can call.
+        $extensions = AICOM_Module_Abilities::extensions( $key_record );
+        $more       = $extensions ? [
+            'extensions'      => $extensions,
+            'extensions_hint' => 'These plugins extend this site beyond the recipes above. To see what they can do here, call their "explore" tools (read-only); their other tools act on what you find.',
+        ] : [];
+
+        if ( empty( $recipes ) ) {
+            return $this->ok( [
+                'recipes' => [],
+                'hint'    => $extensions
+                    ? 'No recipe matched your key\'s permissions — one of the extensions below may cover it.'
+                    : 'No recipe matched your key\'s permissions. Try: create post, upload media, backup, alt text.',
+            ] + $more );
+        }
+        return $this->ok( [ 'recipes' => $recipes ] + $more );
     }
 
     // ── Private helpers ───────────────────────────────────────────────────────

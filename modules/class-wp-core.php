@@ -1,8 +1,7 @@
 <?php
 /**
  * WordPress Core Ops module.
- * Covers: site info, post types, taxonomies, posts, terms, meta, options.
- * 22 tools total.
+ * Covers: site info, post types, taxonomies, posts, terms, meta, options, cache, plugins.
  */
 class AICOM_Module_WP_Core extends AICOM_Module_Base {
 
@@ -36,6 +35,34 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
             'required_scopes' => [],
             'description'     => 'Lists all available tools for this API key.',
             'handler'         => [ $this, 'handle_tools_list' ],
+        ] );
+
+        $this->register( 'tools/search', [
+            'class'           => 'discovery',
+            'required_scopes' => [],
+            'description'     => 'Keyword search over tool names and descriptions, scoped to what your key can call. Use this instead of tools/list when you know what you want to do but not which tool does it, or to avoid loading the full tool list into context. Returns full tool definitions (same shape as tools/list) for the best matches, ranked by relevance.',
+            'input_schema'    => [
+                'query' => [ 'type' => 'string', 'required' => true, 'description' => 'Keyword(s) describing what you want to do, e.g. "translate post", "featured image", "woocommerce product price".' ],
+                'limit' => [ 'type' => 'integer', 'default' => 10, 'description' => 'Max results to return (1-25).' ],
+            ],
+            'handler' => [ $this, 'handle_tools_search' ],
+        ] );
+
+        $this->register( 'tools/describe', [
+            'class'           => 'discovery',
+            'required_scopes' => [],
+            'description'     => 'Get the full definition (description + parameter schema) for one tool by exact name. Use this after tools/search or tools/list points you at a tool name but you need its actual parameters — cheaper than re-fetching the whole tool list.',
+            'input_schema'    => [
+                'name' => [ 'type' => 'string', 'required' => true, 'description' => 'Exact tool name, e.g. "wp.posts.create".' ],
+            ],
+            'handler' => [ $this, 'handle_tools_describe' ],
+        ] );
+
+        $this->register( 'site.summary', [
+            'class'           => 'discovery',
+            'required_scopes' => [],
+            'description'     => 'Returns a summary of this WordPress site: name, URL, version, active theme, active AICOM modules, and post counts. Call this first to understand the site before doing anything else.',
+            'handler'         => [ $this, 'handle_site_summary' ],
         ] );
 
         $this->register( 'wp.site.info', [
@@ -132,7 +159,7 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
                 'post_title'   => [ 'type' => 'string',  'required' => true ],
                 'post_content' => [ 'type' => 'string' ],
                 'post_excerpt' => [ 'type' => 'string' ],
-                'post_status'  => [ 'type' => 'string',  'default' => 'draft' ],
+                'post_status'  => [ 'type' => 'string',  'default' => 'draft', 'enum' => [ 'draft', 'publish', 'private', 'pending', 'future' ], 'description' => 'Post status. Use "draft" first, then "publish" when ready.' ],
                 'post_name'    => [ 'type' => 'string',  'description' => 'URL slug. For drafts WordPress leaves the slug empty unless explicitly set here.' ],
                 'post_author'  => [ 'type' => 'integer', 'description' => 'Author user ID. Defaults to the user who created the API key.' ],
                 'post_date'    => [ 'type' => 'string',  'description' => 'Publish date in YYYY-MM-DD HH:MM:SS or ISO 8601 format. Uses site timezone.' ],
@@ -144,12 +171,14 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
             'class'            => 'write',
             'required_scopes'  => [ 'write.wp.posts' ],
             'supports_dry_run' => true,
-            'description'      => 'Update an existing post.',
+            'description'      => 'Update an existing post.' . ( AICOM_Module_Detector::is_elementor_active()
+                ? ' On a page built with Elementor, visitors see Elementor\'s content, not post_content: change its texts with elementor.page.get_texts / elementor.page.bulk_update_texts instead.'
+                : '' ),
             'input_schema'     => [
                 'id'           => [ 'type' => 'integer', 'required' => true ],
                 'post_title'   => [ 'type' => 'string' ],
                 'post_content' => [ 'type' => 'string' ],
-                'post_status'  => [ 'type' => 'string' ],
+                'post_status'  => [ 'type' => 'string', 'enum' => [ 'draft', 'publish', 'private', 'pending', 'future', 'trash' ] ],
                 'post_excerpt' => [ 'type' => 'string' ],
                 'post_name'    => [ 'type' => 'string',  'description' => 'URL slug.' ],
                 'post_author'  => [ 'type' => 'integer' ],
@@ -224,7 +253,7 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
         $this->register( 'wp.meta.set', [
             'class'           => 'write',
             'required_scopes' => [ 'manage.meta' ],
-            'description'     => 'Set post meta value (allowlist enforced).',
+            'description'     => 'Set post meta value (allowlist enforced).' . self::elementor_meta_hint(),
             'input_schema'    => [
                 'post_id'    => [ 'type' => 'integer', 'required' => true ],
                 'meta_key'   => [ 'type' => 'string',  'required' => true ],
@@ -236,7 +265,7 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
         $this->register( 'wp.meta.set_many', [
             'class'           => 'write',
             'required_scopes' => [ 'manage.meta' ],
-            'description'     => 'Set multiple post meta values in one call (allowlist enforced per key).',
+            'description'     => 'Set multiple post meta values in one call (allowlist enforced per key).' . self::elementor_meta_hint(),
             'input_schema'    => [
                 'post_id' => [ 'type' => 'integer', 'required' => true ],
                 'meta'    => [ 'required' => true, 'description' => 'Object of meta_key → meta_value pairs. E.g. {"_yoast_title": "...", "_acf_field": "..."}' ],
@@ -255,6 +284,36 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
                 'confirm'      => [ 'type' => 'boolean', 'required' => true, 'description' => 'Must be true to execute.' ],
             ],
             'handler'          => [ $this, 'handle_options_set' ],
+        ] );
+
+        // ── Cache ─────────────────────────────────────────────────────────
+        $this->register( 'wp.cache.purge', [
+            'class'            => 'write',
+            'required_scopes'  => [ 'write.wp.posts' ],
+            'supports_dry_run' => true,
+            'description'      => 'Clear the site\'s caching plugin, if one is active (LiteSpeed Cache, WP Fastest Cache, W3 Total Cache, WP Super Cache, WP Rocket, WP-Optimize, Autoptimize). Call this after a change a visitor would otherwise keep seeing a stale cached version of. A no-op if no supported cache plugin is active.',
+            'input_schema'     => [],
+            'handler'          => [ $this, 'handle_cache_purge' ],
+        ] );
+
+        // ── Security hardening ────────────────────────────────────────────
+        $this->register( 'wp.security.xmlrpc.get', [
+            'class'           => 'read',
+            'required_scopes' => [ 'read.wp' ],
+            'description'     => 'Whether XML-RPC (xmlrpc.php) is on or off for visitors, and why: the "Disable XML-RPC" setting, AICOM-only mode, and active plugins that need it (Jetpack).',
+            'input_schema'    => [],
+            'handler'         => [ $this, 'handle_xmlrpc_get' ],
+        ] );
+        $this->register( 'wp.security.xmlrpc.set', [
+            'class'            => 'write',
+            'required_scopes'  => [ 'manage.security.hardening' ],
+            'supports_dry_run' => true,
+            'description'      => 'Turn XML-RPC (xmlrpc.php) off, or back on. Off answers every xmlrpc.php request with 403 — a common brute-force target, rarely needed today. Refused while an active plugin needs XML-RPC (Jetpack) unless force=true; the WordPress mobile app needs it too, so ask the site owner if they use it. The previous setting is snapshotted, so Restore session puts it back.',
+            'input_schema'     => [
+                'enabled' => [ 'type' => 'boolean', 'required' => true, 'description' => 'false turns XML-RPC off; true turns it back on.' ],
+                'force'   => [ 'type' => 'boolean', 'description' => 'Turn it off even though an active plugin needs it. Only when the site owner confirms.' ],
+            ],
+            'handler'          => [ $this, 'handle_xmlrpc_set' ],
         ] );
 
         // ── Plugins ───────────────────────────────────────────────────────
@@ -344,6 +403,32 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
 
     // ── Handlers ──────────────────────────────────────────────────────────
 
+    public function handle_site_summary( array $args, array $key_record, bool $dry_run ): array {
+        $theme     = wp_get_theme();
+        $post_types = get_post_types( [ 'public' => true ], 'names' );
+        $counts    = [];
+        foreach ( $post_types as $type ) {
+            $c = wp_count_posts( $type );
+            $counts[ $type ] = [
+                'publish' => (int) $c->publish,
+                'draft'   => (int) $c->draft,
+            ];
+        }
+
+        return $this->ok( [
+            'name'           => get_bloginfo( 'name' ),
+            'description'    => get_bloginfo( 'description' ),
+            'url'            => get_site_url(),
+            'admin_url'      => admin_url(),
+            'wp_version'     => get_bloginfo( 'version' ),
+            'language'       => get_bloginfo( 'language' ),
+            'active_theme'   => $theme->get( 'Name' ),
+            'active_modules' => AICOM_Module_Detector::get_active_modules(),
+            'post_counts'    => $counts,
+            'user_count'     => (int) ( count_users()['total_users'] ?? 0 ),
+        ] );
+    }
+
     public function handle_server_status( array $args, array $key_record, bool $dry_run ): array {
         return $this->ok( [
             'server' => [
@@ -367,18 +452,56 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
             ? 'You have an active session: "' . $active_session['name'] . '" (ID ' . $active_session['id'] . '). You may proceed with write/destructive tools.'
             : 'IMPORTANT: You do NOT have an active session. Before calling any write, destructive, or admin_sensitive tool you MUST first call session.open. Provide a clear name (e.g. "Update homepage hero text") and a description of what you plan to do and why (e.g. "Rewriting the hero headline and subtext to match the new brand guidelines"). This is required — not optional. Read-only and discovery tools work without a session.';
 
-        $lock_note = match ( $lock_status ) {
+        $lock_notes = [
             'hard_locked' => 'SAFETY: The site is HARD LOCKED — only public/discovery tools are allowed.',
             'soft_locked' => 'SAFETY: The site is SOFT LOCKED — read and discovery tools only; all write operations are blocked.',
-            default       => '',
-        };
+        ];
+        $lock_note = $lock_notes[ $lock_status ] ?? '';
 
-        $instructions = trim( implode( "\n\n", array_filter( [ $session_note, $lock_note ] ) ) );
+        $compact      = AICOM_Policy_Engine::compact_tools( $key_record );
+        $compact_note = $compact
+            ? 'NOTE: To save context, each tool\'s parameter descriptions are omitted below — names, types, and required fields are still shown for every tool (read AND write), so you can build a correct call without them. The tool\'s own top-level description (including any worked example) is never shortened. If you need a parameter\'s full description, call tools/describe(name:"tool.name") — or use tools/search(query:"...") when you don\'t know the exact name.'
+                . "\n\nTo call any tool, send exactly this shape: {\"name\": \"<tool name>\", \"arguments\": {<param>: <value>, ...}}. Example: {\"name\": \"wp.posts.create\", \"arguments\": {\"post_title\": \"Hello\", \"post_status\": \"draft\"}}."
+            : '';
+
+        $instructions = trim( implode( "\n\n", array_filter( [ $session_note, $lock_note, $compact_note ] ) ) );
 
         return $this->ok( [
             'instructions' => $instructions,
-            'tools'        => AICOM_Tool_Registry::to_mcp_list( $active ),
+            'tools'        => AICOM_Tool_Registry::to_mcp_list( $active, $key_record, $compact ),
         ] );
+    }
+
+    public function handle_tools_search( array $args, array $key_record, bool $dry_run ): array {
+        $query = trim( (string) ( $args['query'] ?? '' ) );
+        if ( $query === '' ) {
+            return $this->err( 'MISSING_PARAM', 'query is required.' );
+        }
+        $limit  = (int) ( $args['limit'] ?? 10 );
+        $active = AICOM_Module_Detector::get_active_modules();
+        $tools  = AICOM_Tool_Search::search( $query, $active, $key_record, $limit );
+
+        if ( empty( $tools ) ) {
+            return $this->ok( [
+                'tools' => [],
+                'hint'  => 'No tool matched that query for your key\'s permissions. Try broader keywords, or call tools/list to see everything you can access.',
+            ] );
+        }
+        return $this->ok( [ 'tools' => $tools ] );
+    }
+
+    public function handle_tools_describe( array $args, array $key_record, bool $dry_run ): array {
+        $name = trim( (string) ( $args['name'] ?? '' ) );
+        if ( $name === '' ) {
+            return $this->err( 'MISSING_PARAM', 'name is required.' );
+        }
+        $active = AICOM_Module_Detector::get_active_modules();
+        $tool   = AICOM_Tool_Registry::describe( $name, $active, $key_record );
+
+        if ( $tool === null ) {
+            return $this->err( 'TOOL_NOT_FOUND', "No tool named \"$name\" is available to this key — it may not exist, its module may be inactive, or your key lacks the required scope. Try tools/search(query:\"...\") to find the right name." );
+        }
+        return $this->ok( [ 'tool' => $tool ] );
     }
 
     public function handle_site_info( array $args, array $key_record, bool $dry_run ): array {
@@ -436,7 +559,7 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
         $query_args = [
             'post_type'      => $post_type,
             'post_status'    => sanitize_text_field( $args['status'] ?? 'any' ),
-            'posts_per_page' => min( (int) ( $args['posts_per_page'] ?? 20 ), 100 ),
+            'posts_per_page' => max( 1, min( (int) ( $args['posts_per_page'] ?? 20 ), 100 ) ), // -1 would be "all"
             'paged'          => max( 1, (int) ( $args['paged'] ?? 1 ) ),
         ];
 
@@ -463,7 +586,7 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
                 'post_type'    => $post->post_type,
                 'author'       => (int) $post->post_author,
                 'comment_count'=> (int) $post->comment_count,
-            ];
+            ] + $this->built_with( $post->ID );
         }
 
         return $this->ok( [
@@ -501,6 +624,11 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
             }
         }
 
+        $built = $this->built_with( $post->ID );
+        if ( $built ) {
+            $built['notices'] = [ AICOM_Notices::make( 'info', 'builder.elementor', 'This page is built with Elementor: content is only its fallback copy. Read the texts visitors see with elementor.page.get_texts and change them with elementor.page.bulk_update_texts.' ) ];
+        }
+
         return $this->ok( [
             'id'             => $post->ID,
             'title'          => $post->post_title,
@@ -515,8 +643,10 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
             'parent'         => (int) $post->post_parent,
             'menu_order'     => (int) $post->menu_order,
             'comment_status' => $post->comment_status,
-            'terms'          => $terms_map,
-        ], [ 'target_type' => 'post', 'target_id' => $id ] );
+            'terms'          => AICOM_Json::obj( $terms_map ),
+            'edit_url'       => get_edit_post_link( $post->ID, 'raw' ),
+            'view_url'       => get_permalink( $post->ID ),
+        ] + $built, [ 'target_type' => 'post', 'target_id' => $id ] );
     }
 
     public function handle_posts_create( array $args, array $key_record, bool $dry_run ): array {
@@ -575,8 +705,40 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
             return $this->err( 'WP_ERROR', $id->get_error_message(), 'error', 500 );
         }
 
+        // Read-after-write: WordPress can silently transform or drop fields (a
+        // duplicate slug gets a "-2" suffix, a post type that doesn't support
+        // excerpts ignores it, sanitizers can alter title/content) — compare
+        // what was actually requested against what's actually stored rather
+        // than assuming wp_insert_post's success means every field landed as sent.
+        $persisted = get_post( $id );
+        $requested = [ 'post_title' => $data['post_title'], 'post_status' => $data['post_status'] ];
+        $stored    = [ 'post_title' => $persisted->post_title, 'post_status' => $persisted->post_status ];
+        foreach ( [ 'post_excerpt', 'post_name' ] as $field ) {
+            if ( isset( $data[ $field ] ) ) {
+                $requested[ $field ] = $data[ $field ];
+                $stored[ $field ]    = $persisted->$field;
+            }
+        }
+        $mismatched = array_keys( array_diff_assoc( $requested, $stored ) );
+        $verified   = empty( $mismatched );
+
+        $result = [
+            'id'        => $id,
+            'post_type' => $post_type,
+            'title'     => get_the_title( $id ),
+            'status'    => get_post_status( $id ),
+            'edit_url'  => get_edit_post_link( $id, 'raw' ),
+            'view_url'  => get_permalink( $id ),
+            'requested' => $requested,
+            'persisted' => $stored,
+            'verified'  => $verified,
+        ];
+        if ( ! $verified ) {
+            $result['warning'] = 'Field(s) ' . implode( ', ', $mismatched ) . ' were not stored exactly as requested — check for a duplicate slug suffix, a post-type field restriction, or sanitization.';
+        }
+
         return $this->ok(
-            [ 'id' => $id, 'post_type' => $post_type, 'post_title' => get_the_title( $id ) ],
+            $result,
             [ 'target_type' => 'post', 'target_id' => $id, 'summary' => [ 'created' => true ] ]
         );
     }
@@ -596,8 +758,9 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
             return $this->err( 'DENIED_ALLOWLIST', 'Post type not in allowlist', 'denied_allowlist', 403 );
         }
 
+        $notices = $this->builder_notices( $id, $args );
         if ( $dry_run ) {
-            return $this->ok( [ 'dry_run' => true, 'would_update_id' => $id ] );
+            return $this->ok( [ 'dry_run' => true, 'would_update_id' => $id ] + ( $notices ? [ 'notices' => $notices ] : [] ) );
         }
 
         $data = [ 'ID' => $id ];
@@ -623,15 +786,78 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
             $data['post_date_gmt'] = get_gmt_from_date( $date );
         }
 
+        // ID is always present; anything beyond it is a real requested change.
+        $changed_fields = array_values( array_diff( array_keys( $data ), [ 'ID', 'post_date_gmt' ] ) );
+
+        if ( empty( $changed_fields ) ) {
+            return $this->ok( [
+                'id'             => $id,
+                'updated'        => false,
+                'changed_fields' => [],
+                'warning'        => 'No update fields were supplied — nothing was changed.',
+            ] );
+        }
+
         $result = wp_update_post( $data, true );
         if ( is_wp_error( $result ) ) {
             return $this->err( 'WP_ERROR', $result->get_error_message(), 'error', 500 );
         }
 
+        // Read-after-write: compare each requested field against what's actually
+        // stored now — a duplicate slug gets a "-2" suffix, sanitizers can alter
+        // title/content, a post type may not support every field.
+        $persisted = get_post( $id );
+        $requested = [];
+        $stored    = [];
+        foreach ( $changed_fields as $field ) {
+            $requested[ $field ] = $data[ $field ];
+            $stored[ $field ]    = $persisted->$field;
+        }
+        $mismatched = array_keys( array_diff_assoc( $requested, $stored ) );
+        $verified   = empty( $mismatched );
+
+        $response = [
+            'id'             => $id,
+            'updated'        => true,
+            'changed_fields' => $changed_fields,
+            'status'         => get_post_status( $id ),
+            'modified'       => get_post_field( 'post_modified', $id ),
+            'edit_url'       => get_edit_post_link( $id, 'raw' ),
+            'view_url'       => get_permalink( $id ),
+            'requested'      => $requested,
+            'persisted'      => $stored,
+            'verified'       => $verified,
+        ];
+        if ( ! $verified ) {
+            $response['warning'] = 'Field(s) ' . implode( ', ', $mismatched ) . ' were not stored exactly as requested — check for a duplicate slug suffix, a post-type field restriction, or sanitization.';
+        }
+        if ( $notices ) {
+            $response['notices'] = $notices;
+            // Only post_content changed, and visitors of an Elementor page don't see it.
+            if ( $changed_fields === [ 'post_content' ] ) {
+                $response['visible_change'] = false;
+            }
+        }
+
         return $this->ok(
-            [ 'id' => $id, 'updated' => true ],
-            [ 'target_type' => 'post', 'target_id' => $id, 'summary' => array_keys( $data ) ]
+            $response,
+            [ 'target_type' => 'post', 'target_id' => $id, 'summary' => $changed_fields ]
         );
+    }
+
+    /** ['built_with' => 'elementor'] for a page Elementor shows to visitors (its data, not post_content), else []. */
+    private function built_with( int $id ): array {
+        return AICOM_Module_Detector::is_elementor_active() && get_post_meta( $id, '_elementor_edit_mode', true ) === 'builder'
+            ? [ 'built_with' => 'elementor' ]
+            : [];
+    }
+
+    /** A page built with Elementor shows visitors its Elementor data, not post_content: say so when post_content is changed. */
+    private function builder_notices( int $id, array $args ): array {
+        if ( ! isset( $args['post_content'] ) || ! $this->built_with( $id ) ) {
+            return [];
+        }
+        return [ AICOM_Notices::make( 'warn', 'builder.elementor', 'This page is built with Elementor; visitors see Elementor\'s content, not post_content — use elementor.page.get_texts / elementor.page.bulk_update_texts.' ) ];
     }
 
     public function handle_posts_preview_url( array $args, array $key_record, bool $dry_run ): array {
@@ -671,6 +897,15 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
             return $this->ok( [ 'dry_run' => true, 'would_trash_id' => $id ] );
         }
 
+        // Already there is what the caller wants, not a failure — e.g. AICOMBase's Undo trashes the posts a session
+        // created, and Restore session may have trashed them first (wp_trash_post() returns false for those).
+        if ( $post->post_status === 'trash' ) {
+            return $this->ok(
+                [ 'id' => $id, 'trashed' => true, 'already_in_trash' => true ],
+                [ 'target_type' => 'post', 'target_id' => $id ]
+            );
+        }
+
         $result = wp_trash_post( $id );
         if ( ! $result ) {
             return $this->err( 'WP_ERROR', 'Failed to trash post', 'error', 500 );
@@ -692,13 +927,13 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
             return $this->ok( [ 'dry_run' => true, 'would_restore_id' => $id ] );
         }
 
-        $result = wp_untrash_post( $id );
+        $result = $this->untrash_to_previous_status( $id );
         if ( ! $result ) {
             return $this->err( 'WP_ERROR', 'Failed to restore post', 'error', 500 );
         }
 
         return $this->ok(
-            [ 'id' => $id, 'restored' => true ],
+            [ 'id' => $id, 'restored' => true, 'status' => get_post_status( $id ) ],
             [ 'target_type' => 'post', 'target_id' => $id ]
         );
     }
@@ -805,15 +1040,35 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
             'parent'      => (int) ( $args['parent'] ?? 0 ),
         ];
 
-        $result = wp_insert_term( sanitize_text_field( $name ), $taxonomy, $term_data );
+        $clean_name = sanitize_text_field( $name );
+        $result     = wp_insert_term( $clean_name, $taxonomy, $term_data );
         if ( is_wp_error( $result ) ) {
             return $this->err( 'WP_ERROR', $result->get_error_message(), 'error', 500 );
         }
 
-        return $this->ok(
-            [ 'term_id' => $result['term_id'], 'taxonomy' => $taxonomy, 'name' => $name ],
-            [ 'target_type' => 'term', 'target_id' => $result['term_id'] ]
-        );
+        // Read-after-write: WordPress can adjust a duplicate slug, or a parent term
+        // in a non-hierarchical taxonomy is silently ignored — confirm what stuck.
+        $term      = get_term( $result['term_id'], $taxonomy );
+        $requested = [ 'name' => $clean_name, 'slug' => $term_data['slug'], 'description' => $term_data['description'], 'parent' => $term_data['parent'] ];
+        $stored    = is_wp_error( $term ) || ! $term
+            ? []
+            : [ 'name' => $term->name, 'slug' => $term->slug, 'description' => $term->description, 'parent' => (int) $term->parent ];
+        $mismatched = array_keys( array_diff_assoc( $requested, $stored ) );
+        $verified   = empty( $mismatched );
+
+        $response = [
+            'term_id'   => $result['term_id'],
+            'taxonomy'  => $taxonomy,
+            'name'      => $clean_name,
+            'requested' => $requested,
+            'persisted' => $stored,
+            'verified'  => $verified,
+        ];
+        if ( ! $verified ) {
+            $response['warning'] = 'Field(s) ' . implode( ', ', $mismatched ) . ' were not stored exactly as requested — check for a duplicate slug or a non-hierarchical taxonomy ignoring parent.';
+        }
+
+        return $this->ok( $response, [ 'target_type' => 'term', 'target_id' => $result['term_id'] ] );
     }
 
     public function handle_terms_update( array $args, array $key_record, bool $dry_run ): array {
@@ -834,15 +1089,41 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
         if ( isset( $args['description'] ) ) $term_data['description'] = sanitize_text_field( $args['description'] );
         if ( isset( $args['parent'] ) )      $term_data['parent']      = (int) $args['parent'];
 
+        if ( empty( $term_data ) ) {
+            return $this->ok( [
+                'term_id'        => $term_id,
+                'updated'        => false,
+                'changed_fields' => [],
+                'warning'        => 'No update fields were supplied — nothing was changed.',
+            ] );
+        }
+
         $result = wp_update_term( $term_id, $taxonomy, $term_data );
         if ( is_wp_error( $result ) ) {
             return $this->err( 'WP_ERROR', $result->get_error_message(), 'error', 500 );
         }
 
-        return $this->ok(
-            [ 'term_id' => $term_id, 'updated' => true ],
-            [ 'target_type' => 'term', 'target_id' => $term_id ]
-        );
+        $term      = get_term( $term_id, $taxonomy );
+        $stored    = [];
+        foreach ( array_keys( $term_data ) as $field ) {
+            $stored[ $field ] = is_wp_error( $term ) || ! $term ? null : ( $field === 'parent' ? (int) $term->parent : $term->$field );
+        }
+        $mismatched = array_keys( array_diff_assoc( $term_data, $stored ) );
+        $verified   = empty( $mismatched );
+
+        $response = [
+            'term_id'        => $term_id,
+            'updated'        => true,
+            'changed_fields' => array_keys( $term_data ),
+            'requested'      => $term_data,
+            'persisted'      => $stored,
+            'verified'       => $verified,
+        ];
+        if ( ! $verified ) {
+            $response['warning'] = 'Field(s) ' . implode( ', ', $mismatched ) . ' were not stored exactly as requested — check for a duplicate slug or a non-hierarchical taxonomy ignoring parent.';
+        }
+
+        return $this->ok( $response, [ 'target_type' => 'term', 'target_id' => $term_id, 'summary' => array_keys( $term_data ) ] );
     }
 
     public function handle_terms_delete( array $args, array $key_record, bool $dry_run ): array {
@@ -870,11 +1151,25 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
 
     public function handle_terms_assign_to_post( array $args, array $key_record, bool $dry_run ): array {
         $post_id  = $this->require_int( $args, 'post_id' );
-        $term_ids = array_values( array_filter( array_map( 'intval', (array) ( $args['term_ids'] ?? [] ) ), fn( $id ) => $id > 0 ) );
         $taxonomy = sanitize_key( $args['taxonomy'] ?? '' );
 
-        if ( ! $post_id || empty( $term_ids ) || ! $taxonomy ) {
-            return $this->err( 'MISSING_PARAM', 'Parameters post_id, term_ids, and taxonomy are required', 'validation_failed' );
+        if ( ! $post_id ) {
+            return $this->err( 'MISSING_PARAM', 'post_id is required. Example: "post_id": 123', 'validation_failed' );
+        }
+        if ( ! $taxonomy ) {
+            return $this->err( 'MISSING_PARAM', 'taxonomy is required. Example: "taxonomy": "category"', 'validation_failed' );
+        }
+        if ( ! isset( $args['term_ids'] ) ) {
+            return $this->err( 'MISSING_PARAM', 'term_ids is required. It must be an array of integers. Example: "term_ids": [200]', 'validation_failed' );
+        }
+        if ( ! is_array( $args['term_ids'] ) ) {
+            return $this->err( 'MISSING_PARAM', 'term_ids must be an array, not a single value. You sent ' . json_encode( $args['term_ids'] ) . ' — wrap it in brackets: "term_ids": [' . json_encode( $args['term_ids'] ) . ']', 'validation_failed' );
+        }
+
+        $term_ids = array_values( array_filter( array_map( 'intval', $args['term_ids'] ), fn( $id ) => $id > 0 ) );
+
+        if ( empty( $term_ids ) ) {
+            return $this->err( 'MISSING_PARAM', 'term_ids array is empty or contains no valid IDs. Example: "term_ids": [200]', 'validation_failed' );
         }
 
         if ( $dry_run ) {
@@ -886,10 +1181,27 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
             return $this->err( 'WP_ERROR', $result->get_error_message(), 'error', 500 );
         }
 
-        return $this->ok(
-            [ 'post_id' => $post_id, 'assigned' => $term_ids ],
-            [ 'target_type' => 'post', 'target_id' => $post_id ]
-        );
+        // Read-after-write: confirm the requested terms actually stuck. A term
+        // can silently fail to persist (e.g. Polylang remapping a category to
+        // the post's language), so re-read rather than trust wp_set_post_terms's
+        // return value alone.
+        $persisted_ids = wp_get_post_terms( $post_id, $taxonomy, [ 'fields' => 'ids' ] );
+        $persisted_ids = is_wp_error( $persisted_ids ) ? [] : array_map( 'intval', $persisted_ids );
+        $verified      = empty( array_diff( $term_ids, $persisted_ids ) );
+
+        $data = [
+            'post_id'   => $post_id,
+            'assigned'  => $term_ids,
+            'requested' => $term_ids,
+            'persisted' => $persisted_ids,
+            'verified'  => $verified,
+        ];
+        if ( ! $verified ) {
+            $missing         = array_values( array_diff( $term_ids, $persisted_ids ) );
+            $data['warning'] = 'Requested term IDs ' . implode( ', ', $missing ) . ' are not present after the write — check for a taxonomy restriction or a language/translation plugin remapping the term.';
+        }
+
+        return $this->ok( $data, [ 'target_type' => 'post', 'target_id' => $post_id ] );
     }
 
     public function handle_terms_remove_from_post( array $args, array $key_record, bool $dry_run ): array {
@@ -905,10 +1217,25 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
         }
 
         wp_set_post_terms( $post_id, [], $taxonomy );
-        return $this->ok(
-            [ 'post_id' => $post_id, 'terms_removed' => true ],
-            [ 'target_type' => 'post', 'target_id' => $post_id ]
-        );
+
+        // Read-after-write: for hierarchical taxonomies (category in particular),
+        // WordPress can silently re-assign the site's default term instead of
+        // leaving the post with none — confirm what's actually there now.
+        $persisted_ids = wp_get_post_terms( $post_id, $taxonomy, [ 'fields' => 'ids' ] );
+        $persisted_ids = is_wp_error( $persisted_ids ) ? [] : array_map( 'intval', $persisted_ids );
+        $verified      = empty( $persisted_ids );
+
+        $data = [
+            'post_id'       => $post_id,
+            'terms_removed' => $verified,
+            'persisted'     => $persisted_ids,
+            'verified'      => $verified,
+        ];
+        if ( ! $verified ) {
+            $data['warning'] = 'Terms are still present after removal — WordPress may have auto-assigned the default term for this taxonomy.';
+        }
+
+        return $this->ok( $data, [ 'target_type' => 'post', 'target_id' => $post_id ] );
     }
 
     public function handle_meta_get( array $args, array $key_record, bool $dry_run ): array {
@@ -929,7 +1256,7 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
 
         // Return all meta (respects allowlist if set)
         $all_meta = get_post_meta( $post_id );
-        return $this->ok( [ 'post_id' => $post_id, 'meta' => $all_meta ] );
+        return $this->ok( [ 'post_id' => $post_id, 'meta' => AICOM_Json::obj( $all_meta ) ] );
     }
 
     public function handle_meta_set( array $args, array $key_record, bool $dry_run ): array {
@@ -956,10 +1283,26 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
         // wp_slash() counteracts update_post_meta's internal wp_unslash(), preserving backslashes in JSON strings
         update_post_meta( $post_id, $meta_key, is_string( $meta_value ) ? wp_slash( $meta_value ) : $meta_value );
 
-        return $this->ok(
-            [ 'post_id' => $post_id, 'meta_key' => $meta_key, 'updated' => true ],
-            [ 'target_type' => 'post_meta', 'target_id' => $post_id ]
-        );
+        // Read-after-write: update_post_meta()'s own return value is unreliable here
+        // (it returns false both on failure AND when the new value equals the old
+        // one) — read the value straight back instead of trusting the boolean.
+        $persisted_value = get_post_meta( $post_id, $meta_key, true );
+        $verified        = self::same_meta( $meta_value, $persisted_value );
+        self::after_elementor_data( $post_id, [ $meta_key ] );
+
+        $response = [
+            'post_id'   => $post_id,
+            'meta_key'  => $meta_key,
+            'updated'   => $verified,
+            'requested' => $meta_value,
+            'persisted' => $persisted_value,
+            'verified'  => $verified,
+        ];
+        if ( ! $verified ) {
+            $response['warning'] = "Meta key '$meta_key' does not match the requested value after the write.";
+        }
+
+        return $this->ok( $response, [ 'target_type' => 'post_meta', 'target_id' => $post_id ] );
     }
 
     public function handle_meta_set_many( array $args, array $key_record, bool $dry_run ): array {
@@ -997,10 +1340,73 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
             update_post_meta( $post_id, $key, is_string( $value ) ? wp_slash( $value ) : $value );
         }
 
-        return $this->ok(
-            [ 'post_id' => $post_id, 'updated' => array_keys( $meta ) ],
-            [ 'target_type' => 'post_meta', 'target_id' => $post_id ]
-        );
+        // Read-after-write for every key in the batch — update_post_meta()'s own
+        // return value is unreliable (false both on failure and on a no-op write).
+        $persisted  = [];
+        $mismatched = [];
+        foreach ( $meta as $key => $value ) {
+            $persisted[ $key ] = get_post_meta( $post_id, $key, true );
+            if ( ! self::same_meta( $value, $persisted[ $key ] ) ) {
+                $mismatched[] = $key;
+            }
+        }
+        $verified = empty( $mismatched );
+        self::after_elementor_data( $post_id, array_keys( $meta ) );
+
+        $response = [
+            'post_id'   => $post_id,
+            'updated'   => array_keys( $meta ),
+            'requested' => $meta,
+            'persisted' => $persisted,
+            'verified'  => $verified,
+        ];
+        if ( ! $verified ) {
+            $response['warning'] = 'Key(s) ' . implode( ', ', $mismatched ) . ' do not match the requested value after the write.';
+        }
+
+        return $this->ok( $response, [ 'target_type' => 'post_meta', 'target_id' => $post_id ] );
+    }
+
+    /**
+     * Whether the stored meta value is what was asked for. WordPress stores scalars as strings (5 → "5", true → "1"),
+     * and some sites store & as &amp; / &#038; (another plugin's filter: AICOM doesn't kses meta) — the same text,
+     * which was reported as a failed write (puzzleeducenter.ro, 2026-11-26).
+     */
+    private static function same_meta( $requested, $persisted ): bool {
+        if ( $requested === $persisted ) {
+            return true;
+        }
+        if ( is_array( $requested ) || is_array( $persisted ) ) {
+            if ( ! is_array( $requested ) || ! is_array( $persisted ) || array_keys( $requested ) != array_keys( $persisted ) ) {
+                return false;
+            }
+            foreach ( $requested as $k => $v ) {
+                if ( ! self::same_meta( $v, $persisted[ $k ] ) ) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if ( is_object( $requested ) || is_object( $persisted ) ) {
+            return false;
+        }
+        $text = static fn( $v ) => str_replace( [ '&#038;', '&amp;' ], '&', (string) $v );
+        return $text( $requested ) === $text( $persisted );
+    }
+
+    /** A new _elementor_data: drop the post's Elementor caches so visitors get it, as elementor.page.regenerate_assets does. */
+    private static function after_elementor_data( int $post_id, array $keys ): void {
+        if ( in_array( '_elementor_data', $keys, true ) ) {
+            delete_post_meta( $post_id, '_elementor_css' );
+            delete_post_meta( $post_id, '_elementor_element_cache' );
+            delete_post_meta( $post_id, '_elementor_page_assets' );
+        }
+    }
+
+    private static function elementor_meta_hint(): string {
+        return AICOM_Module_Detector::is_elementor_active()
+            ? ' For the texts of an Elementor page use elementor.page.bulk_update_texts or elementor.widget.update_field: writing _elementor_data replaces the whole layout.'
+            : '';
     }
 
     public function handle_meta_delete( array $args, array $key_record, bool $dry_run ): array {
@@ -1065,6 +1471,72 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
             [ 'option_name' => $option_name, 'updated' => true ],
             [ 'target_type' => 'option', 'target_id' => $option_name ]
         );
+    }
+
+    public function handle_cache_purge( array $args, array $key_record, bool $dry_run ): array {
+        if ( $dry_run ) {
+            return $this->ok( [ 'dry_run' => true, 'would_purge_cache' => true ] );
+        }
+
+        $problems = AICOM_Cache_Buster::purge_all();
+
+        return $this->ok( [
+            'purged'   => true,
+            'problems' => $problems,
+        ] );
+    }
+
+    /** XML-RPC as visitors get it, and why. */
+    private function xmlrpc_state(): array {
+        return [
+            'xmlrpc_enabled'              => ! AICOM_Xmlrpc::is_off(),
+            'disabled_by_setting'         => AICOM_Xmlrpc::is_disabled_by_setting(),
+            'disabled_by_aicom_only_mode' => AICOM_Lockdown::is_enabled(),
+            'needed_by'                   => array_values( AICOM_Xmlrpc::needed_by() ),
+        ];
+    }
+
+    public function handle_xmlrpc_get( array $args, array $key_record, bool $dry_run ): array {
+        return $this->ok( $this->xmlrpc_state() );
+    }
+
+    public function handle_xmlrpc_set( array $args, array $key_record, bool $dry_run ): array {
+        // A missing value must never read as "false" (that would turn XML-RPC off): only real booleans count.
+        $raw     = $args['enabled'] ?? null;
+        $enabled = is_bool( $raw ) ? $raw : ( ( is_string( $raw ) && $raw !== '' ) || is_int( $raw ) ? filter_var( $raw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE ) : null );
+        if ( $enabled === null ) {
+            return $this->err( 'MISSING_PARAM', 'Parameter enabled is required: false turns XML-RPC off, true turns it back on.', 'validation_failed' );
+        }
+        $force   = isset( $args['force'] ) && filter_var( $args['force'], FILTER_VALIDATE_BOOLEAN );
+        $disable = ! $enabled;
+        $before  = $this->xmlrpc_state();
+
+        if ( $disable && $before['needed_by'] && ! $force ) {
+            return $this->err(
+                'XMLRPC_NEEDED',
+                sprintf( 'Not turned off: %s is active and needs XML-RPC, so turning it off would break it. Pass force=true only if the site owner confirms.', implode( ', ', $before['needed_by'] ) ),
+                'validation_failed',
+                409
+            );
+        }
+
+        $changed = AICOM_Xmlrpc::is_disabled_by_setting() !== $disable;
+        if ( $dry_run ) {
+            return $this->ok( array_merge( $before, [ 'dry_run' => true, 'would_change' => $changed ] ) );
+        }
+        if ( $changed ) {
+            AICOM_Xmlrpc::set_disabled( $disable );
+        }
+
+        // Read back what visitors now get.
+        $after = $this->xmlrpc_state();
+        $out   = array_merge( $after, [ 'changed' => $changed, 'verified' => $after['disabled_by_setting'] === $disable ] );
+        if ( $enabled && $after['disabled_by_aicom_only_mode'] ) {
+            $out['note'] = 'XML-RPC stays off: AICOM-only mode is on, and it turns XML-RPC off too (AICOM → Safety).';
+        } elseif ( $disable && $before['needed_by'] ) {
+            $out['note'] = sprintf( 'Turned off although %s needs XML-RPC (forced).', implode( ', ', $before['needed_by'] ) );
+        }
+        return $this->ok( $out, [ 'target_type' => 'option', 'target_id' => AICOM_Xmlrpc::OPTION ] );
     }
 
     public function handle_plugins_list( array $args, array $key_record, bool $dry_run ): array {

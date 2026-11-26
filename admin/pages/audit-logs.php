@@ -4,6 +4,11 @@ defined( 'ABSPATH' ) || exit;
 ( function () {
 global $wpdb;
 
+// "2026-08-21 09:00:47" (MySQL datetime, always exactly one space) -> "2026-08-21 / 09:00:47".
+$format_log_time = static function ( ?string $ts ): string {
+    return $ts ? str_replace( ' ', ' / ', $ts ) : '—';
+};
+
 $active_tab = sanitize_key( wp_unslash( $_GET['tab'] ?? 'sessions' ) );
 
 // ── Sessions tab data ──────────────────────────────────────────────────
@@ -57,21 +62,40 @@ $per_page       = 50;
 
 if ( $filter_period !== 'custom' ) {
     $now = current_time( 'mysql', true );
+
+    // created_at is stored in UTC (current_time('mysql', true) at insert
+    // time), but "today"/"7 days"/etc. are calendar boundaries in the
+    // site's LOCAL timezone. Building $filter_from from a local calendar
+    // date (current_time('Y-m-d') / gmdate on a local-shifted value) and
+    // then comparing it directly against the UTC column was wrong: for any
+    // non-zero UTC offset it silently mis-bounds the window by that many
+    // hours, and for "today" specifically it can even flip $filter_from
+    // past $filter_to during the first few hours after local midnight
+    // (whenever local calendar date has already advanced but UTC hasn't),
+    // making the query return zero rows regardless of what's in the table.
+    // Fix: compute the boundary as local midnight, then convert THAT to UTC.
+    $tz = wp_timezone();
+    $to_utc = static function ( DateTime $local_midnight ): string {
+        $local_midnight->setTimezone( new DateTimeZone( 'UTC' ) );
+        return $local_midnight->format( 'Y-m-d H:i:s' );
+    };
+
     switch ( $filter_period ) {
         case 'today':
-            $filter_from = current_time( 'Y-m-d' ) . ' 00:00:00';
+            $filter_from = $to_utc( new DateTime( 'today', $tz ) );
             $filter_to   = $now;
             break;
         case '7days':
-            $filter_from = gmdate( 'Y-m-d', strtotime( '-7 days' ) ) . ' 00:00:00';
+            $filter_from = $to_utc( ( new DateTime( 'today', $tz ) )->modify( '-7 days' ) );
             $filter_to   = $now;
             break;
         case '30days':
-            $filter_from = gmdate( 'Y-m-d', strtotime( '-30 days' ) ) . ' 00:00:00';
+            $filter_from = $to_utc( ( new DateTime( 'today', $tz ) )->modify( '-30 days' ) );
             $filter_to   = $now;
             break;
         case 'year':
-            $filter_from = gmdate( 'Y' ) . '-01-01 00:00:00';
+            $jan1        = new DateTime( ( new DateTime( 'today', $tz ) )->format( 'Y' ) . '-01-01 00:00:00', $tz );
+            $filter_from = $to_utc( $jan1 );
             $filter_to   = $now;
             break;
         default:
@@ -97,7 +121,7 @@ $num_pages = (int) ceil( $total / $per_page );
 
 $api_keys = $wpdb->get_results( "SELECT id, label, key_prefix FROM {$wpdb->prefix}aicom_api_keys ORDER BY label", ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 
-$status_options = [ '', 'success', 'error', 'blocked_soft_lock', 'blocked_hard_lock', 'denied_scope', 'denied_allowlist', 'validation_failed', 'auth_failed', 'dependency_missing' ];
+$status_options = [ '', 'success', 'error', 'blocked_soft_lock', 'blocked_hard_lock', 'denied_scope', 'denied_allowlist', 'validation_failed', 'auth_failed', 'dependency_missing', 'rate_limited', 'blocked_working_hours' ];
 $period_options = [
     'today'   => __( 'Today', 'aicom' ),
     '7days'   => __( 'Last 7 Days', 'aicom' ),
@@ -114,7 +138,7 @@ $active_tab_norm = ( $active_tab === 'filters' ) ? 'logs' : $active_tab;
 
     <div class="aicom-page-header">
         <h1>
-            <?php esc_html_e( 'Audit Logs', 'aicom' ); ?>
+            <?php esc_html_e( 'Activity', 'aicom' ); ?>
             <?php if ( $active_tab_norm === 'logs' ) : ?>
             <span class="aicom-count">(<?php echo number_format( $total ); ?> <?php esc_html_e( 'total', 'aicom' ); ?>)</span>
             <?php endif; ?>
@@ -128,6 +152,15 @@ $active_tab_norm = ( $active_tab === 'filters' ) ? 'logs' : $active_tab;
         $restored_count = absint( $_GET['restored'] );
         /* translators: %d: number of backups restored */
         printf( esc_html( _n( '%d backup restored.', '%d backups restored.', $restored_count, 'aicom' ) ), $restored_count );
+        ?>
+    </p></div>
+    <?php endif; ?>
+    <?php if ( ! empty( $_GET['kept'] ) ) : ?>
+    <?php $kept_count = absint( $_GET['kept'] ); ?>
+    <div class="notice notice-warning is-dismissible"><p>
+        <?php
+        /* translators: %d: number of changes left as they are */
+        printf( esc_html( _n( '%d change was left as it is: someone changed it after the AI did.', '%d changes were left as they are: someone changed them after the AI did.', $kept_count, 'aicom' ) ), $kept_count );
         ?>
     </p></div>
     <?php endif; ?>
@@ -263,8 +296,21 @@ $active_tab_norm = ( $active_tab === 'filters' ) ? 'logs' : $active_tab;
                     <?php if ( $is_open ) : ?>
                     <span class="aicom-badge-active"><?php esc_html_e( 'Active', 'aicom' ); ?></span>
                     <?php endif; ?>
+                    <?php if ( ( $s['source'] ?? 'local' ) === 'aicombase' ) : ?>
+                    <span class="aicom-badge-active" style="background:#f1e8d6;color:#c44a20;border-color:#f4b896" title="<?php esc_attr_e( 'Opened by AICOMBase for an AI agent. Closing it here stops the agent from doing anything more in it.', 'aicom' ); ?>"><?php esc_html_e( 'AICOMBase', 'aicom' ); ?></span>
+                    <?php endif; ?>
                     <span class="aicom-session-meta"><?php echo esc_html( $s['api_key_label'] ); ?> &middot; <?php echo esc_html( substr( (string) $s['opened_at'], 0, 16 ) ); ?></span>
                     <span class="aicom-session-meta"><?php echo (int) $s['request_count']; ?> <?php esc_html_e( 'requests', 'aicom' ); ?> &middot; <?php echo (int) $s['backup_count']; ?> <?php esc_html_e( 'backups', 'aicom' ); ?></span>
+                    <?php if ( $is_open ) : ?>
+                    <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="margin:0">
+                        <input type="hidden" name="action" value="aicom_save" />
+                        <input type="hidden" name="aicom_action" value="close_session" />
+                        <input type="hidden" name="session_id" value="<?php echo (int) $s['id']; ?>" />
+                        <?php wp_nonce_field( AICOM_Admin::NONCE_ACTION ); ?>
+                        <button type="submit" class="button button-small"
+                                onclick="return confirm('<?php echo esc_js( __( 'Close this session? The agent working in it won\'t be able to do anything more in it.', 'aicom' ) ); ?>')"><?php esc_html_e( 'Close', 'aicom' ); ?></button>
+                    </form>
+                    <?php endif; ?>
                     <?php if ( (int) $s['backup_count'] > 0 ) : ?>
                     <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="margin:0">
                         <input type="hidden" name="action" value="aicom_save" />
@@ -309,7 +355,7 @@ $active_tab_norm = ( $active_tab === 'filters' ) ? 'logs' : $active_tab;
                             $tool_cls = $log['tool_class'] ?? '';
                         ?>
                             <tr>
-                                <td class="aicom-key-date"><?php echo esc_html( substr( (string) $log['created_at'], 0, 16 ) ); ?></td>
+                                <td class="aicom-key-date"><?php echo esc_html( $format_log_time( $log['created_at'] ) ); ?></td>
                                 <td><code style="font-size:0.78em"><?php echo esc_html( $log['tool_name'] ); ?></code></td>
                                 <td><?php if ( $tool_cls ) : ?><span class="aicom-class-<?php echo esc_attr( $tool_cls ); ?>" style="font-size:0.72em;padding:2px 7px;border-radius:999px;white-space:nowrap"><?php echo esc_html( $class_labels[ $tool_cls ] ?? $tool_cls ); ?></span><?php else : ?>—<?php endif; ?></td>
                                 <td><span class="aicom-status <?php echo esc_attr( $status_cls ); ?>"><?php echo esc_html( $log['status'] ); ?></span></td>
@@ -429,7 +475,7 @@ $active_tab_norm = ( $active_tab === 'filters' ) ? 'logs' : $active_tab;
                     }
                 ?>
                     <tr>
-                        <td class="aicom-key-date"><?php echo esc_html( $log['created_at'] ); ?></td>
+                        <td class="aicom-key-date"><?php echo esc_html( $format_log_time( $log['created_at'] ) ); ?></td>
                         <td><code style="font-size:0.78em"><?php echo esc_html( $log['tool_name'] ); ?></code></td>
                         <td><span class="aicom-status <?php echo esc_attr( $status_cls ); ?>"><?php echo esc_html( $log['status'] ); ?></span></td>
                         <td class="aicom-key-date"><?php echo $log['duration_ms'] !== null ? esc_html( $log['duration_ms'] ) . 'ms' : '—'; ?></td>
@@ -441,9 +487,7 @@ $active_tab_norm = ( $active_tab === 'filters' ) ? 'logs' : $active_tab;
                 </tbody>
             </table>
 
-            <?php if ( $num_pages > 1 ) : ?>
-            <div style="padding:12px 16px;border-top:1px solid var(--aicom-border-light);display:flex;gap:4px;align-items:center">
-                <?php
+            <?php if ( $num_pages > 1 ) :
                 $pagination_args = array_filter( [
                     'page'       => 'aicom-audit-logs',
                     'tab'        => 'logs',
@@ -456,13 +500,56 @@ $active_tab_norm = ( $active_tab === 'filters' ) ? 'logs' : $active_tab;
                     'date_to'    => $filter_to,
                 ] );
                 $base = admin_url( 'admin.php' ) . '?' . http_build_query( $pagination_args );
-                for ( $p = 1; $p <= $num_pages; $p++ ) :
-                    $url = $base . '&paged=' . $p;
-                    $cls = $p === $page_num ? 'button button-primary button-small' : 'button button-small';
-                ?>
-                <a href="<?php echo esc_url( $url ); ?>" class="<?php echo esc_attr( $cls ); ?>"><?php echo (int) $p; ?></a>
-                <?php endfor; ?>
-            </div>
+                $page_url = fn( $p ) => $base . '&paged=' . (int) $p;
+
+                // Build the page list with ellipsis. Always show first + last,
+                // current and its immediate neighbours; collapse gaps with "…".
+                $pages_to_show = [];
+                if ( $num_pages <= 7 ) {
+                    for ( $i = 1; $i <= $num_pages; $i++ ) { $pages_to_show[] = $i; }
+                } else {
+                    $pages_to_show[] = 1;
+                    if ( $page_num - 1 > 2 ) { $pages_to_show[] = '…'; }
+                    for ( $i = max( 2, $page_num - 1 ); $i <= min( $num_pages - 1, $page_num + 1 ); $i++ ) {
+                        $pages_to_show[] = $i;
+                    }
+                    if ( $page_num + 1 < $num_pages - 1 ) { $pages_to_show[] = '…'; }
+                    $pages_to_show[] = $num_pages;
+                }
+            ?>
+            <nav class="aicom-pagination" role="navigation" aria-label="<?php esc_attr_e( 'Pagination', 'aicom' ); ?>">
+                <?php if ( $page_num > 1 ) : ?>
+                    <a class="aicom-pagination-step" href="<?php echo esc_url( $page_url( $page_num - 1 ) ); ?>" rel="prev" aria-label="<?php esc_attr_e( 'Previous page', 'aicom' ); ?>">
+                        <span aria-hidden="true">‹</span> <?php esc_html_e( 'Back', 'aicom' ); ?>
+                    </a>
+                <?php else : ?>
+                    <span class="aicom-pagination-step is-disabled" aria-disabled="true">
+                        <span aria-hidden="true">‹</span> <?php esc_html_e( 'Back', 'aicom' ); ?>
+                    </span>
+                <?php endif; ?>
+
+                <span class="aicom-pagination-pages">
+                    <?php foreach ( $pages_to_show as $entry ) : ?>
+                        <?php if ( $entry === '…' ) : ?>
+                            <span class="aicom-pagination-gap" aria-hidden="true">…</span>
+                        <?php elseif ( (int) $entry === (int) $page_num ) : ?>
+                            <span class="aicom-pagination-num is-current" aria-current="page"><?php echo (int) $entry; ?></span>
+                        <?php else : ?>
+                            <a class="aicom-pagination-num" href="<?php echo esc_url( $page_url( $entry ) ); ?>"><?php echo (int) $entry; ?></a>
+                        <?php endif; ?>
+                    <?php endforeach; ?>
+                </span>
+
+                <?php if ( $page_num < $num_pages ) : ?>
+                    <a class="aicom-pagination-step" href="<?php echo esc_url( $page_url( $page_num + 1 ) ); ?>" rel="next" aria-label="<?php esc_attr_e( 'Next page', 'aicom' ); ?>">
+                        <?php esc_html_e( 'Next', 'aicom' ); ?> <span aria-hidden="true">›</span>
+                    </a>
+                <?php else : ?>
+                    <span class="aicom-pagination-step is-disabled" aria-disabled="true">
+                        <?php esc_html_e( 'Next', 'aicom' ); ?> <span aria-hidden="true">›</span>
+                    </span>
+                <?php endif; ?>
+            </nav>
             <?php endif; ?>
         <?php endif; ?>
         </div>

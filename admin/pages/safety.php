@@ -83,7 +83,7 @@ if ( $lock_state['effective_lock'] === 'hard_locked' ) {
 
                     <div class="aicom-field-row">
                         <label class="aicom-field-label" for="aicom-soft-lock">
-                            <?php esc_html_e( 'Soft Lock', 'aicom' ); ?>
+                            <span class="aicom-term" tabindex="0" data-define="<?php esc_attr_e( 'Agents can read and browse the site but cannot create, change, or delete anything. Safe pause button.', 'aicom' ); ?>"><?php esc_html_e( 'Soft Lock', 'aicom' ); ?></span>
                             <small><?php esc_html_e( 'Read-only mode', 'aicom' ); ?></small>
                         </label>
                         <div class="aicom-field-control">
@@ -100,7 +100,7 @@ if ( $lock_state['effective_lock'] === 'hard_locked' ) {
 
                     <div class="aicom-field-row">
                         <label class="aicom-field-label" for="aicom-hard-lock">
-                            <?php esc_html_e( 'Hard Lock', 'aicom' ); ?>
+                            <span class="aicom-term" tabindex="0" data-define="<?php esc_attr_e( 'Total freeze. Only server.status responds. Agents are blocked from doing anything. Use when something feels wrong.', 'aicom' ); ?>"><?php esc_html_e( 'Hard Lock', 'aicom' ); ?></span>
                             <small><?php esc_html_e( 'Emergency freeze', 'aicom' ); ?></small>
                         </label>
                         <div class="aicom-field-control">
@@ -267,6 +267,220 @@ if ( $lock_state['effective_lock'] === 'hard_locked' ) {
                     <?php endforeach; ?>
                 </tbody>
             </table>
+        </div>
+    </div>
+
+    <!-- AICOM-Only Mode (Lockdown) -->
+    <?php
+    $lockdown_on = AICOM_Lockdown::is_enabled();
+    $lockdown_just_updated = isset( $_GET['updated'] ) && $_GET['updated'] === 'lockdown';
+    ?>
+    <div class="aicom-card">
+        <div class="aicom-card-head">
+            <h2 class="aicom-card-title"><?php esc_html_e( 'AICOM-Only Mode', 'aicom' ); ?></h2>
+            <span class="aicom-badge <?php echo $lockdown_on ? 'aicom-badge-success' : ''; ?>">
+                <?php echo $lockdown_on ? esc_html__( 'On', 'aicom' ) : esc_html__( 'Off', 'aicom' ); ?>
+            </span>
+        </div>
+        <div class="aicom-card-body">
+            <?php if ( $lockdown_just_updated ) : ?>
+                <div class="notice notice-success inline" style="margin:0 0 14px"><p><?php esc_html_e( 'AICOM-Only Mode setting saved.', 'aicom' ); ?></p></div>
+            <?php endif; ?>
+            <p style="margin:0 0 14px;color:var(--aicom-text-sm);font-size:0.92em">
+                <?php esc_html_e( 'When ON, the only way to change content from outside the wp-admin interface is through AICOM. Application Passwords are disabled, XML-RPC is disabled, and REST writes signed in from outside the site are refused. Every edit goes through a scope-checked, session-tracked, audited tool call. Your visitors\' forms, comments, cart and checkout keep working.', 'aicom' ); ?>
+            </p>
+            <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="margin:0">
+                <?php wp_nonce_field( AICOM_Admin::NONCE_ACTION ); ?>
+                <input type="hidden" name="action" value="aicom_save" />
+                <input type="hidden" name="aicom_action" value="set_lockdown" />
+                <label class="aicom-toggle-row" style="display:flex;align-items:center;gap:10px">
+                    <input type="checkbox" name="lockdown_mode" value="1" <?php checked( $lockdown_on ); ?> />
+                    <span><strong><?php esc_html_e( 'Block external write paths (Application Passwords, XML-RPC, REST writes signed in from outside)', 'aicom' ); ?></strong></span>
+                </label>
+                <p style="margin:10px 0 16px;color:var(--aicom-text-sm);font-size:0.85em">
+                    <?php esc_html_e( 'wp-admin and Gutenberg keep working, and so do visitors. Only writes signed in from outside the site — by JWT, OAuth or Basic Auth plugins — are refused.', 'aicom' ); ?>
+                </p>
+                <button type="submit" class="button button-primary"><?php esc_html_e( 'Save', 'aicom' ); ?></button>
+            </form>
+        </div>
+    </div>
+
+    <!-- XML-RPC on its own (also off whenever AICOM-Only Mode is on) -->
+    <?php
+    $xmlrpc_setting_off  = AICOM_Xmlrpc::is_disabled_by_setting();
+    $xmlrpc_off          = AICOM_Xmlrpc::is_off();
+    $xmlrpc_needed_by    = AICOM_Xmlrpc::needed_by();
+    $xmlrpc_just_updated = isset( $_GET['updated'] ) && $_GET['updated'] === 'xmlrpc';
+    ?>
+    <div class="aicom-card">
+        <div class="aicom-card-head">
+            <h2 class="aicom-card-title"><?php esc_html_e( 'XML-RPC', 'aicom' ); ?></h2>
+            <span class="aicom-badge <?php echo $xmlrpc_off ? 'aicom-badge-success' : ''; ?>">
+                <?php echo $xmlrpc_off ? esc_html__( 'Off', 'aicom' ) : esc_html__( 'On', 'aicom' ); ?>
+            </span>
+        </div>
+        <div class="aicom-card-body">
+            <?php if ( $xmlrpc_just_updated ) : ?>
+                <div class="notice notice-success inline" style="margin:0 0 14px"><p><?php esc_html_e( 'XML-RPC setting saved.', 'aicom' ); ?></p></div>
+            <?php endif; ?>
+            <p style="margin:0 0 14px;color:var(--aicom-text-sm);font-size:0.92em">
+                <?php esc_html_e( 'XML-RPC (xmlrpc.php) is an old remote interface. It is a common target for password-guessing attacks and is rarely needed today — the block editor, the REST API and AICOM don\'t use it. Jetpack and the WordPress mobile app do.', 'aicom' ); ?>
+            </p>
+            <?php if ( $xmlrpc_needed_by ) : ?>
+                <div class="notice notice-warning inline" style="margin:0 0 14px"><p>
+                    <?php
+                    /* translators: %s: plugin names, e.g. "Jetpack" */
+                    echo esc_html( sprintf( __( '%s is active and needs XML-RPC — turning XML-RPC off will break it.', 'aicom' ), implode( ', ', $xmlrpc_needed_by ) ) );
+                    ?>
+                </p></div>
+            <?php endif; ?>
+            <?php if ( $lockdown_on ) : ?>
+                <p style="margin:0 0 14px;font-size:0.88em"><?php esc_html_e( 'AICOM-Only Mode is on, so XML-RPC is off whatever this setting says.', 'aicom' ); ?></p>
+            <?php endif; ?>
+            <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="margin:0">
+                <?php wp_nonce_field( AICOM_Admin::NONCE_ACTION ); ?>
+                <input type="hidden" name="action" value="aicom_save" />
+                <input type="hidden" name="aicom_action" value="set_xmlrpc" />
+                <label class="aicom-toggle-row" style="display:flex;align-items:center;gap:10px">
+                    <input type="checkbox" name="xmlrpc_disabled" value="1" <?php checked( $xmlrpc_setting_off ); ?> />
+                    <span><strong><?php esc_html_e( 'Disable XML-RPC', 'aicom' ); ?></strong></span>
+                </label>
+                <p style="margin:10px 0 16px;color:var(--aicom-text-sm);font-size:0.85em">
+                    <?php esc_html_e( 'AICOMBase can also turn it off for you, as the fix for its "XML-RPC endpoint enabled" finding — with Undo.', 'aicom' ); ?>
+                </p>
+                <button type="submit" class="button button-primary"><?php esc_html_e( 'Save', 'aicom' ); ?></button>
+            </form>
+        </div>
+    </div>
+
+    <!-- IP Rate Limits -->
+    <?php
+    $rate_limited_ips = AICOM_Tool_Router::list_rate_limited_ips();
+    $ip_just_unbanned = sanitize_text_field( wp_unslash( $_GET['ip_unbanned'] ?? '' ) );
+    ?>
+    <div class="aicom-card">
+        <div class="aicom-card-head">
+            <h2 class="aicom-card-title"><?php esc_html_e( 'IP Rate Limits', 'aicom' ); ?></h2>
+            <span class="aicom-badge <?php echo $rate_limited_ips ? 'aicom-badge-warning' : 'aicom-badge-success'; ?>">
+                <?php echo $rate_limited_ips
+                    ? esc_html( sprintf( _n( '%d IP blocked', '%d IPs blocked', count( $rate_limited_ips ), 'aicom' ), count( $rate_limited_ips ) ) )
+                    : esc_html__( 'None blocked', 'aicom' ); ?>
+            </span>
+        </div>
+        <div class="aicom-card-body">
+            <?php if ( $ip_just_unbanned === '1' ) : ?>
+                <div class="notice notice-success inline" style="margin:0 0 14px"><p><?php esc_html_e( 'IP unbanned — it can authenticate immediately.', 'aicom' ); ?></p></div>
+            <?php endif; ?>
+            <p style="margin:0 0 14px;color:var(--aicom-text-sm);font-size:0.92em">
+                <?php esc_html_e( 'After 5 failed API key attempts from the same IP, AICOM blocks it with a cooldown (starts at 1 minute, doubles per prior failure, capped at 24h — in practice the cooldown a blocked IP is actually serving is fixed at whatever it was on the failure that crossed the threshold, since further attempts are refused before they can extend it). This only tracks failed authentication — a request with a valid key is never rate-limited here.', 'aicom' ); ?>
+            </p>
+            <?php if ( empty( $rate_limited_ips ) ) : ?>
+                <p style="color:var(--aicom-text-sm);font-size:0.9em;margin:0"><?php esc_html_e( 'No IPs are currently blocked.', 'aicom' ); ?></p>
+            <?php else : ?>
+                <table class="widefat striped" style="margin:0">
+                    <thead>
+                        <tr>
+                            <th><?php esc_html_e( 'IP Address', 'aicom' ); ?></th>
+                            <th><?php esc_html_e( 'Failed Attempts', 'aicom' ); ?></th>
+                            <th><?php esc_html_e( 'Unblocks At (UTC)', 'aicom' ); ?></th>
+                            <th><?php esc_html_e( 'Time Remaining', 'aicom' ); ?></th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php foreach ( $rate_limited_ips as $row ) :
+                            $mins = (int) ceil( $row['seconds_remaining'] / 60 );
+                        ?>
+                        <tr>
+                            <td><code><?php echo esc_html( $row['ip'] ); ?></code></td>
+                            <td><?php echo esc_html( (string) $row['failure_count'] ); ?></td>
+                            <td class="aicom-key-date"><?php echo esc_html( str_replace( ' ', ' / ', $row['expires_at'] ) ); ?></td>
+                            <td><?php echo esc_html( sprintf( _n( '%d min', '%d min', $mins, 'aicom' ), $mins ) ); ?></td>
+                            <td>
+                                <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="margin:0" onsubmit="return confirm('<?php echo esc_js( sprintf( __( 'Unban %s now?', 'aicom' ), $row['ip'] ) ); ?>');">
+                                    <?php wp_nonce_field( AICOM_Admin::NONCE_ACTION ); ?>
+                                    <input type="hidden" name="action" value="aicom_save" />
+                                    <input type="hidden" name="aicom_action" value="clear_rate_limit" />
+                                    <input type="hidden" name="ip" value="<?php echo esc_attr( $row['ip'] ); ?>" />
+                                    <button type="submit" class="button button-small"><?php esc_html_e( 'Unban', 'aicom' ); ?></button>
+                                </form>
+                            </td>
+                        </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            <?php endif; ?>
+        </div>
+    </div>
+
+    <!-- Hub Pairing (PRD §16.2) -->
+    <?php
+    $pairing_token = ! empty( $_GET['pairing_generated'] ) ? get_transient( 'aicom_new_pairing_token' ) : '';
+    if ( $pairing_token ) {
+        delete_transient( 'aicom_new_pairing_token' );
+    }
+    global $wpdb;
+    $paired_hubs = $wpdb->get_results( "SELECT hub_id, hub_url, paired_at, last_seen FROM {$wpdb->prefix}aicom_hub_pairings ORDER BY paired_at DESC", ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+    ?>
+    <div class="aicom-card">
+        <div class="aicom-card-head">
+            <h2 class="aicom-card-title"><?php esc_html_e( 'AICOM Hub Pairing', 'aicom' ); ?></h2>
+            <span class="aicom-badge <?php echo $paired_hubs ? 'aicom-badge-success' : ''; ?>">
+                <?php echo $paired_hubs
+                    ? esc_html( sprintf( _n( '%d paired hub', '%d paired hubs', count( $paired_hubs ), 'aicom' ), count( $paired_hubs ) ) )
+                    : esc_html__( 'Not paired', 'aicom' ); ?>
+            </span>
+        </div>
+        <div class="aicom-card-body">
+            <p style="margin:0 0 14px;color:var(--aicom-text-sm);font-size:0.88em">
+                <?php esc_html_e( 'Generate a one-time pairing token to connect this site to an AICOM Hub. The token is valid for 10 minutes and consumed on first use.', 'aicom' ); ?>
+            </p>
+
+            <?php if ( $pairing_token ) : ?>
+                <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:14px;margin-bottom:14px">
+                    <p style="margin:0 0 6px;font-size:0.82em;font-weight:700;color:#15803d;text-transform:uppercase;letter-spacing:.5px">
+                        <?php esc_html_e( 'Pairing token — copy now, shown once', 'aicom' ); ?>
+                    </p>
+                    <input type="text" readonly value="<?php echo esc_attr( $pairing_token ); ?>"
+                           onclick="this.select()"
+                           style="width:100%;font-family:'JetBrains Mono',monospace;font-size:13px;padding:9px 12px;border:1.5px solid #bbf7d0;border-radius:7px;background:#fff" />
+                    <p style="margin:8px 0 0;font-size:0.78em;color:#15803d">
+                        <?php esc_html_e( 'Paste this into AICOM Hub → Sites → Pair a site within 10 minutes.', 'aicom' ); ?>
+                    </p>
+                </div>
+            <?php endif; ?>
+
+            <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display:inline-block">
+                <?php wp_nonce_field( AICOM_Admin::NONCE_ACTION ); ?>
+                <input type="hidden" name="action" value="aicom_save" />
+                <input type="hidden" name="aicom_action" value="generate_pairing_token" />
+                <button type="submit" class="button button-primary">
+                    <?php echo $pairing_token ? esc_html__( 'Generate new token', 'aicom' ) : esc_html__( 'Generate pairing token', 'aicom' ); ?>
+                </button>
+            </form>
+
+            <?php if ( $paired_hubs ) : ?>
+                <table class="widefat" style="margin-top:16px">
+                    <thead>
+                        <tr>
+                            <th><?php esc_html_e( 'Hub ID', 'aicom' ); ?></th>
+                            <th><?php esc_html_e( 'Hub URL', 'aicom' ); ?></th>
+                            <th><?php esc_html_e( 'Paired', 'aicom' ); ?></th>
+                            <th><?php esc_html_e( 'Last seen', 'aicom' ); ?></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php foreach ( $paired_hubs as $h ) : ?>
+                            <tr>
+                                <td><code style="font-size:0.85em"><?php echo esc_html( $h['hub_id'] ); ?></code></td>
+                                <td><a href="<?php echo esc_url( $h['hub_url'] ); ?>" target="_blank" rel="noopener"><?php echo esc_html( $h['hub_url'] ); ?></a></td>
+                                <td><?php echo esc_html( $h['paired_at'] ); ?></td>
+                                <td><?php echo esc_html( $h['last_seen'] ?: '—' ); ?></td>
+                            </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            <?php endif; ?>
         </div>
     </div>
 

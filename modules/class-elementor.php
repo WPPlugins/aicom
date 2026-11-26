@@ -14,7 +14,7 @@ class AICOM_Module_Elementor extends AICOM_Module_Base {
 
         $this->register( 'elementor.page.get_tree', [
             'class'           => 'read',
-            'required_scopes' => [ 'manage.elementor' ],
+            'required_scopes' => [ 'read.elementor' ],
             'dependency'      => $dep,
             'description'     => 'Get Elementor page structure as parsed JSON tree.',
             'input_schema'    => [
@@ -25,7 +25,7 @@ class AICOM_Module_Elementor extends AICOM_Module_Base {
 
         $this->register( 'elementor.page.get_texts', [
             'class'           => 'read',
-            'required_scopes' => [ 'manage.elementor' ],
+            'required_scopes' => [ 'read.elementor' ],
             'dependency'      => $dep,
             'description'     => 'Extract all text fields (title, editor, button_text, etc.) from Elementor widgets.',
             'input_schema'    => [
@@ -89,7 +89,7 @@ class AICOM_Module_Elementor extends AICOM_Module_Base {
 
         $this->register( 'elementor.page.validate', [
             'class'           => 'read',
-            'required_scopes' => [ 'manage.elementor' ],
+            'required_scopes' => [ 'read.elementor' ],
             'dependency'      => $dep,
             'description'     => 'Validate Elementor JSON structure for a post. Returns element_count.',
             'input_schema'    => [
@@ -275,6 +275,7 @@ class AICOM_Module_Elementor extends AICOM_Module_Base {
             $wpdb->prefix . 'aicom_backups',
             [
                 'created_at'   => current_time( 'mysql', true ),
+                'session_id'   => AICOM_Tool_Router::$current_session_id ?: null,
                 'api_key_id'   => (int) $key_record['id'],
                 'tool_name'    => 'elementor.page.backup',
                 'target_type'  => 'elementor_page',
@@ -486,26 +487,7 @@ class AICOM_Module_Elementor extends AICOM_Module_Base {
         }
         update_post_meta( $post_id, '_elementor_conditions', $conditions );
 
-        // Try Elementor Pro Conditions_Manager API (handles cache + option rebuild internally)
-        $method = 'manual';
-        if ( class_exists( '\ElementorPro\Plugin' ) ) {
-            try {
-                $tb = \ElementorPro\Plugin::instance()->modules_manager->get_modules( 'theme-builder' );
-                if ( $tb && method_exists( $tb, 'get_conditions_manager' ) ) {
-                    $cm = $tb->get_conditions_manager();
-                    if ( $cm && method_exists( $cm, 'save_conditions' ) ) {
-                        $cm->save_conditions( $post_id, $conditions );
-                        $method = 'elementor_pro_api';
-                    }
-                }
-            } catch ( \Throwable $e ) {
-                // Fall through to manual rebuild
-            }
-        }
-
-        if ( $method === 'manual' ) {
-            $this->save_conditions_manual( $post_id, $template_type, $conditions );
-        }
+        $method = $this->sync_conditions_cache( $post_id, $template_type, $conditions );
 
         return $this->ok(
             [
@@ -518,9 +500,44 @@ class AICOM_Module_Elementor extends AICOM_Module_Base {
         );
     }
 
+    // ── Public Helpers ────────────────────────────────────────────────────
+
+    /**
+     * Push _elementor_conditions/_elementor_template_type postmeta (already
+     * saved on $post_id) into Elementor's condition cache — the Pro
+     * Conditions_Manager option and its derived caches. Used both right
+     * after a live elementor.template.set_conditions call and after a
+     * session-undo restore, so the two writers stay in sync the same way.
+     * Returns 'elementor_pro_api' or 'manual' depending on which path ran.
+     */
+    public function sync_conditions_cache( int $post_id, string $template_type, array $conditions ): string {
+        if ( class_exists( '\ElementorPro\Plugin' ) ) {
+            try {
+                $tb = \ElementorPro\Plugin::instance()->modules_manager->get_modules( 'theme-builder' );
+                if ( $tb && method_exists( $tb, 'get_conditions_manager' ) ) {
+                    $cm = $tb->get_conditions_manager();
+                    if ( $cm && method_exists( $cm, 'save_conditions' ) ) {
+                        $cm->save_conditions( $post_id, $conditions );
+                        return 'elementor_pro_api';
+                    }
+                }
+            } catch ( \Throwable $e ) {
+                // Fall through to manual rebuild
+            }
+        }
+
+        $this->save_conditions_manual( $post_id, $template_type, $conditions );
+        return 'manual';
+    }
+
     // ── Private Helpers ───────────────────────────────────────────────────
 
     private function get_elementor_data( int $post_id ): ?array {
+        // Force a DB read, not whatever's sitting in the object cache from
+        // before this request — a write earlier in the same request (or by
+        // a near-simultaneous one) can otherwise read back its own stale
+        // pre-write value. Cheap: this is a single key eviction, not a flush.
+        wp_cache_delete( $post_id, 'post_meta' );
         $raw = get_post_meta( $post_id, '_elementor_data', true );
         if ( ! $raw ) {
             return null;
@@ -537,12 +554,24 @@ class AICOM_Module_Elementor extends AICOM_Module_Base {
         }
         // wp_slash() counteracts update_post_meta's internal wp_unslash(),
         // preserving backslash sequences in JSON (e.g. \", \n, \\).
-        update_post_meta( $post_id, '_elementor_data', wp_slash( $encoded ) );
+        $updated = update_post_meta( $post_id, '_elementor_data', wp_slash( $encoded ) );
+        if ( $updated === false ) {
+            // update_post_meta() returns false both on a genuine write failure
+            // and when the new value is identical to what's already stored —
+            // the second case is normal and not an error, but worth a note in
+            // case it's ever actually the former (e.g. masking a stale read
+            // upstream that made the new value look like a no-op).
+            error_log( "AICOM: update_post_meta(_elementor_data) returned false for post $post_id — either already up to date, or the write didn't take." ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- deliberate: visibility into a meta-API quirk, never blocks the actual save.
+        }
         update_post_meta( $post_id, '_elementor_edit_mode', 'builder' );
         // Clear all Elementor caches so the page re-renders with updated content.
         delete_post_meta( $post_id, '_elementor_css' );
         delete_post_meta( $post_id, '_elementor_element_cache' ); // Elementor Pro HTML cache
         delete_post_meta( $post_id, '_elementor_page_assets' );
+        // Belt-and-braces alongside update_post_meta()'s own internal cache
+        // invalidation: clears the whole post-meta cache bucket for this post,
+        // not just the single key, so nothing else cached under the old data survives.
+        clean_post_cache( $post_id );
         return true;
     }
 
