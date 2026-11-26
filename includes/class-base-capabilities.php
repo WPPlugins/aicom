@@ -55,7 +55,7 @@ class AICOM_Base_Capabilities {
             'wp.posts.update', 'wp.posts.trash', 'wp.posts.delete', 'wp.terms.update', 'wp.terms.delete',
             'elementor.widget.update_field', 'elementor.page.bulk_update_texts', 'elementor.template.set_conditions',
             'pll.create_bilingual_pair', 'wp.posts.create', 'wp.posts.restore', 'a11y.set_image_alt', 'media.update_meta',
-            'wp.security.xmlrpc.set',
+            'media.set_featured', 'wp.security.xmlrpc.set',
             // Not actually snapshotted (nothing to restore) — listed here only so it
             // counts as reversible: clearing a cache plugin never deletes or alters
             // content, so it shouldn't make an otherwise-undoable session un-undoable.
@@ -124,7 +124,8 @@ class AICOM_Base_Capabilities {
 
             $is_read     = in_array( $meta['class'], AICOM_Tool_Registry::READ_ONLY_CLASSES, true );
             // Or bridged from an ability whose undo step is always complete (AICOM_Module_Abilities).
-            $reversible  = $is_read || in_array( $name, self::snapshot_tools(), true ) || ! empty( $meta['reversible'] );
+            // Or journaled and proven by tests/test-undo-journal.php (AICOM_Change_Journal::VERIFIED).
+            $reversible  = $is_read || in_array( $name, self::snapshot_tools(), true ) || in_array( $name, AICOM_Change_Journal::VERIFIED, true ) || ! empty( $meta['reversible'] );
             $verification = $is_read ? 'none' : 'readback';
             $risk        = self::risk( $meta );
 
@@ -197,11 +198,13 @@ class AICOM_Base_Capabilities {
         $active = (array) get_option( 'active_plugins', [] );
         sort( $active );
         $tools = array_map(
-            static fn( array $m ): array => [ $m['class'], $m['required_scopes'], $m['description'], $m['input_schema'] ],
+            static fn( array $m ): array => [ $m['class'], $m['required_scopes'], $m['description'], $m['input_schema'], ! empty( $m['reversible'] ) ],
             AICOM_Tool_Registry::get_all()
         );
         ksort( $tools );
-        return md5( AICOM_VERSION . '|' . implode( ',', $active ) . '|' . md5( (string) wp_json_encode( $tools ) ) . '|' . get_locale() );
+        // What makes a tool reversible is part of it: a tool proven undoable must reach AICOMBase without a version bump.
+        $undo = md5( implode( ',', AICOM_Change_Journal::VERIFIED ) . '|' . implode( ',', self::snapshot_tools() ) );
+        return md5( AICOM_VERSION . '|' . implode( ',', $active ) . '|' . md5( (string) wp_json_encode( $tools ) ) . '|' . get_locale() . '|' . $undo );
     }
 
     /**

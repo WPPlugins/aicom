@@ -117,6 +117,8 @@ class AICOM_Tool_Router {
         // (otherwise undoing "set alt text" on an image that had none would leave the new alt in place).
         'a11y.set_image_alt' => [ 'type' => 'post', 'id_arg' => 'id', 'track_meta' => [ '_wp_attachment_image_alt' ] ],
         'media.update_meta'  => [ 'type' => 'post', 'id_arg' => 'id', 'track_meta' => [ '_wp_attachment_image_alt' ] ],
+        // The featured image is the post's _thumbnail_id: restore puts the previous one back, or removes it when there was none.
+        'media.set_featured' => [ 'type' => 'post', 'id_arg' => 'post_id', 'track_meta' => [ '_thumbnail_id' ] ],
 
         // A setting: the option's value before the change (or that it didn't exist), so Restore session puts it back.
         'wp.security.xmlrpc.set' => [ 'type' => 'option', 'option' => AICOM_Xmlrpc::OPTION ],
@@ -497,9 +499,7 @@ class AICOM_Tool_Router {
         // ── Step 9c: Auto-backup ──────────────────────────────────────────
         // Best-effort snapshot before a post/term gets overwritten or removed.
         // Failures here must never block the actual tool call.
-        if ( ! $is_dry_run ) {
-            self::maybe_auto_backup( $tool_name, $arguments, $key_record );
-        }
+        $snapshot_id = $is_dry_run ? 0 : self::maybe_auto_backup( $tool_name, $arguments, $key_record );
 
         // ── Step 9d: Idempotency claim ─────────────────────────────────────
         // Opt-in: only applies when the caller passes idempotency_key on a
@@ -579,12 +579,23 @@ class AICOM_Tool_Router {
         self::$current_key_scopes = json_decode( $key_record['scopes_json'] ?? '[]', true ) ?: [];
         add_filter( 'user_has_cap', [ 'AICOM_Tool_Router', 'grant_api_request_caps' ], 999 );
 
+        // What the handler changes is journaled, so Restore session can put exactly that back (dry runs too: one
+        // that changed something anyway is put back at once, below).
+        $journal   = null;
+        $journaled = AICOM_Change_Journal::covers( $tool_name, $tool_meta );
+        if ( $journaled ) {
+            AICOM_Change_Journal::start( $tool_name );
+        }
+
         $exec_exception = null;
         try {
             $result = call_user_func( $handler, $arguments, $key_record, $is_dry_run );
         } catch ( Throwable $e ) {
             $exec_exception = $e;
         } finally {
+            if ( $journaled ) {
+                $journal = AICOM_Change_Journal::stop();
+            }
             remove_filter( 'user_has_cap', [ 'AICOM_Tool_Router', 'grant_api_request_caps' ], 999 );
             self::$current_key_scopes = [];
         }
@@ -600,13 +611,54 @@ class AICOM_Tool_Router {
             ];
         }
 
+        $created_row = 0;
         if ( ! $is_dry_run && ! isset( $result['error'] ) && in_array( $tool_name, self::CREATES_POST, true ) ) {
             $created_id = (int) ( $result['_meta']['target_id'] ?? 0 );
             if ( $created_id ) {
                 try {
-                    AICOM_Module_Backup::record_created_post( $created_id, $tool_name, $key_record );
+                    $created_row = AICOM_Module_Backup::record_created_post( $created_id, $tool_name, $key_record );
                 } catch ( Throwable $e ) {
                     // Same rule as maybe_auto_backup(): the record is a safety net, the post is already made.
+                }
+            }
+        }
+
+        if ( $journal !== null ) {
+            if ( $is_dry_run ) {
+                // A dry run must change nothing. A handler that changed something anyway (it doesn't honour dry_run,
+                // or a dry-run-only key called it) has that put back now, and the call is refused.
+                if ( $journal['entries'] ) {
+                    AICOM_Change_Journal::restore( [ 'entries' => $journal['entries'] ], true );
+                    $result = [
+                        'error'       => [
+                            'code'        => 'DRY_RUN_UNSUPPORTED',
+                            'message'     => "$tool_name doesn't support a dry run: it changed the site, and that was put back. Run it without dry_run to make the change.",
+                            'status_code' => 'validation_failed',
+                        ],
+                        'http_status' => 400,
+                    ];
+                }
+            } else {
+                // Recorded even when the handler failed: what it changed before failing is put back too. The
+                // router's own snapshots of this call are superseded by it in Restore session.
+                try {
+                    $undo = AICOM_Change_Journal::record( $journal, $key_record, $request_id, [ $snapshot_id, $created_row ] );
+                    if ( ! isset( $result['error'] ) && ! array_key_exists( 'undo', $result ) ) {
+                        $result['undo'] = $undo;
+                    }
+                } catch ( Throwable $e ) {
+                    // The change is made; without its journal the snapshots above still undo it, maybe not all of it.
+                    AICOM_Base_Events::site_notice(
+                        'warn',
+                        'undo.journal_failed',
+                        /* translators: %s: tool name */
+                        sprintf( __( 'AICOM could not save what a call to %s changed, so Undo can put back only what its older snapshots cover.', 'aicom' ), $tool_name ),
+                        [
+                            'title'      => __( 'A change could not be recorded for Undo', 'aicom' ),
+                            'category'   => 'tasks',
+                            'session_id' => self::$current_session_id ? AICOM_Sessions::base_id_of( (int) self::$current_session_id ) : '',
+                        ]
+                    );
                 }
             }
         }
@@ -651,6 +703,14 @@ class AICOM_Tool_Router {
         // Strip internal keys before returning
         unset( $result['_meta'], $result['http_status'] );
         $result['request_id'] = $request_id;
+
+        // Notices a handler raised for whoever reads the result (PROTOCOL §12), kept to the protocol's shape.
+        if ( array_key_exists( 'notices', $result ) ) {
+            $result['notices'] = AICOM_Notices::clean( $result['notices'] );
+            if ( ! $result['notices'] ) {
+                unset( $result['notices'] );
+            }
+        }
 
         // Surface unknown parameter warnings in the result
         if ( isset( $arguments['_param_warnings'] ) ) {
@@ -840,7 +900,12 @@ class AICOM_Tool_Router {
         // Taken before the MCP content block replaces the flat `content`: a tool's own `content` field (wp.posts.get's
         // post text) must survive in structuredContent — it was lost there until 2026-11-05.
         $structured        = $result;
-        $result['content'] = [ [ 'type' => 'text', 'text' => self::summarize_result( $result, $meta ) ] ];
+        $text              = self::summarize_result( $result, $meta );
+        // A client that reads only the text still gets the notices (the summary alone can be just "post_content").
+        if ( ! empty( $result['notices'] ) ) {
+            $text .= "\n\n" . AICOM_Notices::as_text( $result['notices'] );
+        }
+        $result['content'] = [ [ 'type' => 'text', 'text' => $text ] ];
 
         if ( self::protocol_supports( $protocol_version, 'structured_content' ) ) {
             $result['structuredContent'] = $structured;
@@ -874,7 +939,7 @@ class AICOM_Tool_Router {
         }
 
         $visible = $result;
-        unset( $visible['request_id'], $visible['_warnings'] );
+        unset( $visible['request_id'], $visible['_warnings'], $visible['notices'] );
         if ( empty( $visible ) ) {
             return 'OK';
         }
@@ -1153,45 +1218,48 @@ class AICOM_Tool_Router {
         return array_values( array_filter( array_column( self::AUTO_BACKUP_MAP, 'option' ) ) );
     }
 
-    private static function maybe_auto_backup( string $tool_name, array $arguments, array $key_record ): void {
+    /** @return int The snapshot's backup id, 0 when none was taken. */
+    private static function maybe_auto_backup( string $tool_name, array $arguments, array $key_record ): int {
         if ( ! isset( self::AUTO_BACKUP_MAP[ $tool_name ] ) ) {
-            return;
+            return 0;
         }
 
         $spec = self::AUTO_BACKUP_MAP[ $tool_name ];
         if ( $spec['type'] === 'option' ) {
             try {
-                AICOM_Module_Backup::snapshot_option( $spec['option'], $tool_name, $key_record );
+                return AICOM_Module_Backup::snapshot_option( $spec['option'], $tool_name, $key_record );
             } catch ( Throwable $e ) {
                 // Same rule as below: a failed safety snapshot must not block the real write.
             }
-            return;
+            return 0;
         }
         $id = (int) ( $arguments[ $spec['id_arg'] ] ?? 0 );
 
         if ( ! $id ) {
-            return;
+            return 0;
         }
 
         try {
             if ( $spec['type'] === 'elementor' ) {
-                ( new AICOM_Module_Elementor() )->handle_backup( [ 'post_id' => $id ], $key_record, false );
-                return;
+                $snap = ( new AICOM_Module_Elementor() )->handle_backup( [ 'post_id' => $id ], $key_record, false );
+                return (int) ( $snap['backup_id'] ?? 0 );
             }
 
             $backup = new AICOM_Module_Backup();
 
             if ( $spec['type'] === 'post' ) {
-                $backup->handle_post_create( [ 'post_id' => $id, 'track_meta' => $spec['track_meta'] ?? [] ], $key_record, false );
+                $snap = $backup->handle_post_create( [ 'post_id' => $id, 'track_meta' => $spec['track_meta'] ?? [] ], $key_record, false );
             } elseif ( $spec['type'] === 'term' ) {
-                $backup->handle_term_create( [
+                $snap = $backup->handle_term_create( [
                     'term_id'  => $id,
                     'taxonomy' => (string) ( $arguments[ $spec['taxonomy_arg'] ] ?? '' ),
                 ], $key_record, false );
             }
+            return (int) ( $snap['backup_id'] ?? 0 );
         } catch ( Throwable $e ) {
             // Swallow — a failed safety snapshot must not block the real write.
         }
+        return 0;
     }
 
     const RATE_LIMIT_PREFIX = 'aicom_rl_';
