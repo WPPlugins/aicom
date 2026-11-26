@@ -3,7 +3,7 @@
  * Plugin Name:       AICOM - AI Commander
  * Plugin URI:        https://wordpress.org/plugins/aicom/
  * Description:       Use your AI subscription to manage WordPress: create Elementor pages, update content, automate tasks, and stay fully in control.
- * Version:           3.22.2
+ * Version:           3.25.0
  * Author:            dudaster
  * Author URI:        https://profiles.wordpress.org/dudaster/
  * License:           GPL-2.0-or-later
@@ -18,7 +18,7 @@
 defined( 'ABSPATH' ) || exit;
 
 // ── Constants ──────────────────────────────────────────────────────────────
-define( 'AICOM_VERSION', '3.23.1' );
+define( 'AICOM_VERSION', '3.25.0' );
 define( 'AICOM_DIR',     plugin_dir_path( __FILE__ ) );
 define( 'AICOM_URL',     plugin_dir_url( __FILE__ ) );
 
@@ -128,10 +128,13 @@ add_action( 'plugins_loaded', function (): void {
 add_action( 'plugins_loaded', 'aicom_boot', 5 );
 
 // AICOM-only mode (off by default): closes Application Passwords, XML-RPC, and
-// unsigned REST writes so AI agents can only modify the site through AICOM.
+// REST writes signed in from outside the site (JWT, OAuth, Basic Auth plugins)
+// so AI agents can only modify the site through AICOM. Visitors aren't affected.
 // Registered on plugins_loaded so the xmlrpc_methods filter is in place before
 // wp_xmlrpc_server applies it during set_callbacks().
 add_action( 'plugins_loaded', [ 'AICOM_Lockdown', 'bootstrap' ], 1 );
+// "Disable XML-RPC" on its own (Safety page / wp.security.xmlrpc.set / AICOMBase fix for SEC-EXP-003).
+add_action( 'plugins_loaded', [ 'AICOM_Xmlrpc', 'bootstrap' ], 1 );
 
 // ── HTTP response reliability ────────────────────────────────────────────
 // $aicom_dispatching is true only while we are actually inside one of our own
@@ -227,6 +230,10 @@ function aicom_boot(): void {
         new AICOM_Module_Backup(),
         new AICOM_Module_A11y(),
         new AICOM_Module_Skills(),
+        // Publishes plugins' WordPress Abilities as tools (namespaces opted in
+        // via aicom_ability_namespaces). Runs at init, after every module above,
+        // so it can take over a legacy module's tools for the same namespace.
+        new AICOM_Module_Abilities(),
     ];
 
     // Conditional modules (only instantiate if dependency is active)

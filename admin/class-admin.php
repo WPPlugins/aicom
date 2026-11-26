@@ -608,6 +608,11 @@ class AICOM_Admin {
                 wp_safe_redirect( add_query_arg( 'updated', 'lockdown', admin_url( 'admin.php?page=aicom-safety' ) ) );
                 exit;
 
+            case 'set_xmlrpc':
+                AICOM_Xmlrpc::set_disabled( ! empty( $_POST['xmlrpc_disabled'] ) );
+                wp_safe_redirect( add_query_arg( 'updated', 'xmlrpc', admin_url( 'admin.php?page=aicom-safety' ) ) );
+                exit;
+
             case 'clear_rate_limit':
                 $ip = sanitize_text_field( wp_unslash( $_POST['ip'] ?? '' ) );
                 if ( $ip ) {
@@ -661,6 +666,13 @@ class AICOM_Admin {
             case 'skip_onboarding':
                 update_option( 'aicom_onboarding_done', true );
                 wp_safe_redirect( admin_url( 'admin.php?page=aicom' ) );
+                exit;
+
+            case 'onboarding_aicombase':
+                // AICOMBase pairs through its own page — no API key to create. Marked done first, or the wizard
+                // would redirect the AICOMBase page straight back to itself.
+                update_option( 'aicom_onboarding_done', true );
+                wp_safe_redirect( admin_url( 'admin.php?page=aicom-base' ) );
                 exit;
 
             case 'rotate_key':
@@ -1103,8 +1115,9 @@ class AICOM_Admin {
             wp_safe_redirect( admin_url( $back_to . '&restore_error=1' ) );
             exit;
         }
+        self::$restore_report = [ 'kept' => [], 'failed' => [] ];
         $restored = self::do_restore_session( $session_id );
-        wp_safe_redirect( admin_url( $back_to . '&restored=' . $restored ) );
+        wp_safe_redirect( admin_url( $back_to . '&restored=' . $restored . '&kept=' . count( self::$restore_report['kept'] ) ) );
         exit;
     }
 
@@ -1131,9 +1144,17 @@ class AICOM_Admin {
             ],
             'content-assistant' => [
                 'name'   => __( 'Content Assistant', 'aicom' ),
-                'scopes' => [ 'read.wp', 'write.wp.posts', 'manage.meta', 'manage.taxonomies', 'read.skills', 'manage.skills' ],
+                // The same scopes as AICOMBase's Content Assistant (the owner asked for parity, 2026-11-26): the content
+                // side of every plugin AICOM works with, up to medium risk. Settings, files, users, backups and plugins
+                // stay out. A scope for a plugin the site doesn't have simply has no tools.
+                'scopes' => [
+                    'read.wp', 'write.wp.posts', 'manage.meta', 'manage.taxonomies', 'read.skills', 'manage.skills',
+                    'manage.media', 'manage.a11y', 'read.elementor', 'manage.elementor', 'read.woocommerce',
+                    'manage.woocommerce.products', 'read.polylang', 'manage.polylang', 'read.wpml', 'manage.yoast',
+                    'manage.seopress', 'manage.clautron',
+                ],
                 'risk'   => 'med',
-                'desc'   => __( 'Write & publish content', 'aicom' ),
+                'desc'   => __( 'Write & publish content — also with the site\'s page builder, shop, SEO and translation plugins', 'aicom' ),
             ],
             'elementor-editor' => [
                 'name'   => __( 'Elementor Editor', 'aicom' ),
@@ -1149,7 +1170,7 @@ class AICOM_Admin {
             ],
             'site-maintenance' => [
                 'name'   => __( 'Site Maintenance', 'aicom' ),
-                'scopes' => [ 'read.wp', 'manage.plugins', 'manage.backups', 'manage.wordpress.settings', 'read.skills', 'manage.skills' ],
+                'scopes' => [ 'read.wp', 'manage.plugins', 'manage.backups', 'manage.wordpress.settings', 'manage.security.hardening', 'read.skills', 'manage.skills' ],
                 'risk'   => 'high',
                 'desc'   => __( 'Updates, backups, settings', 'aicom' ),
             ],
@@ -1321,6 +1342,14 @@ class AICOM_Admin {
     }
 
     /**
+     * What the restores since the last reset left alone because someone changed it after the AI, and what failed
+     * (AICOM_Change_Journal::restore()). Callers reset it, restore, then read it.
+     *
+     * @var array{kept:string[], failed:string[]}
+     */
+    public static array $restore_report = [ 'kept' => [], 'failed' => [] ];
+
+    /**
      * Core restore logic — replays all backups for a session in reverse order.
      * Returns the number of objects restored.
      * Public so tests can call it directly without going through the POST handler.
@@ -1330,15 +1359,39 @@ class AICOM_Admin {
 
         $backups = $wpdb->get_results(
             $wpdb->prepare(
-                "SELECT * FROM {$wpdb->prefix}aicom_backups WHERE session_id = %d ORDER BY created_at DESC",
+                // Newest first, so the oldest snapshot is applied last and wins. created_at has 1-second
+                // resolution: several changes in the same second need the auto-increment id to stay in order.
+                "SELECT * FROM {$wpdb->prefix}aicom_backups WHERE session_id = %d ORDER BY created_at DESC, id DESC",
                 $session_id
             ),
             ARRAY_A
         );
 
-        $restored = 0;
+        $restored   = 0;
+        $superseded = [];
 
         foreach ( $backups as $backup ) {
+            if ( isset( $superseded[ (int) $backup['id'] ] ) ) {
+                continue;
+            }
+            if ( $backup['target_type'] === 'journal' ) {
+                // What one call actually changed. It's newer than the router's snapshots of the same call, so it
+                // comes first; once it's restored they are skipped — they would overwrite what it kept on purpose.
+                $payload = json_decode( (string) $backup['payload_json'], true );
+                try {
+                    $r = AICOM_Change_Journal::restore( is_array( $payload ) ? $payload : [] );
+                } catch ( Throwable $e ) {
+                    self::$restore_report['failed'][] = 'journal ' . $backup['id'] . ': ' . substr( $e->getMessage(), 0, 200 );
+                    continue; // its snapshots, if any, still apply
+                }
+                $restored += $r['restored'];
+                array_push( self::$restore_report['kept'], ...$r['kept'] );
+                array_push( self::$restore_report['failed'], ...$r['failed'] );
+                foreach ( (array) ( $payload['supersedes'] ?? [] ) as $id ) {
+                    $superseded[ (int) $id ] = true;
+                }
+                continue;
+            }
             if ( $backup['target_type'] === 'elementor_page' ) {
                 $target_post_id = (int) $backup['target_id'];
                 if ( $target_post_id && get_post( $target_post_id ) && $backup['payload_json'] ) {
@@ -1418,21 +1471,64 @@ class AICOM_Admin {
                 $restored++;
 
             } elseif ( $backup['target_type'] === 'term' && ! empty( $payload['term']['term_id'] ) ) {
-                $t = $payload['term'];
-                wp_update_term( (int) $t['term_id'], $t['taxonomy'] ?? '', [
+                $t      = $payload['term'];
+                $tax    = (string) ( $t['taxonomy'] ?? '' );
+                $id     = (int) $t['term_id'];
+                $fields = [
                     'name'        => $t['name']        ?? '',
                     'slug'        => $t['slug']        ?? '',
                     'description' => $t['description'] ?? '',
                     'parent'      => $t['parent']      ?? 0,
-                ] );
+                ];
+                if ( term_exists( $id, $tax ) ) {
+                    $r = wp_update_term( $id, $tax, $fields );
+                } else {
+                    // Deleted since the snapshot: made again, under a new id (the snapshot has no posts to link back).
+                    $r  = wp_insert_term( (string) $fields['name'], $tax, $fields );
+                    $id = is_wp_error( $r ) ? 0 : (int) $r['term_id'];
+                }
+                if ( is_wp_error( $r ) || ! $id ) {
+                    // Counted only when it worked (AICOMBase brief, A4: a failed term restore used to count as done).
+                    self::$restore_report['failed'][] = "term {$t['term_id']}: " . ( is_wp_error( $r ) ? $r->get_error_message() : 'not restored' );
+                    continue;
+                }
 
                 foreach ( $payload['meta'] ?? [] as $key => $values ) {
-                    delete_term_meta( (int) $t['term_id'], $key );
+                    delete_term_meta( $id, $key );
                     foreach ( (array) $values as $val ) {
-                        add_term_meta( (int) $t['term_id'], $key, maybe_unserialize( $val ) );
+                        if ( is_string( $val ) && preg_match( '/^[OC]:\d+:/', $val ) ) { // same guard as the post branch
+                            continue;
+                        }
+                        add_term_meta( $id, $key, maybe_unserialize( $val ) );
                     }
                 }
                 $restored++;
+
+            } elseif ( $backup['target_type'] === 'option'
+                && in_array( (string) ( $payload['option'] ?? '' ), AICOM_Tool_Router::snapshotted_options(), true )
+            ) {
+                // A setting the session changed: its old value back, or gone again if it didn't exist.
+                if ( ! empty( $payload['exists'] ) ) {
+                    update_option( (string) $payload['option'], $payload['value'] );
+                } else {
+                    delete_option( (string) $payload['option'] );
+                }
+                $restored++;
+
+            } elseif ( $backup['target_type'] === 'created_post' ) {
+                // A post the session created: to the trash, not deleted. One already there (trashed later in the
+                // session, or by AICOMBase's own Undo) is left as it is.
+                $created = get_post( (int) ( $payload['post_id'] ?? 0 ) );
+                if ( $created && $created->post_status !== 'trash' && wp_trash_post( $created->ID ) ) {
+                    $restored++;
+                }
+
+            } elseif ( $backup['target_type'] === 'ability_undo' ) {
+                // A change a plugin made through one of its abilities (e.g. a Clautron capability installed):
+                // run the undo step that plugin returned with its result. Newest first, like everything above.
+                if ( AICOM_Module_Abilities::run_undo( $payload ) ) {
+                    $restored++;
+                }
             }
         }
 
@@ -1447,9 +1543,11 @@ class AICOM_Admin {
 
         $max_age = (int) get_option( 'aicom_backup_max_age_days', 0 );
         $max_mb  = (int) get_option( 'aicom_backup_max_size_mb',  0 );
+        $by_age  = 0;
+        $by_size = 0;
 
         if ( $max_age > 0 ) {
-            $wpdb->query(
+            $by_age = (int) $wpdb->query(
                 $wpdb->prepare(
                     "DELETE FROM {$wpdb->prefix}aicom_backups WHERE created_at < DATE_SUB(%s, INTERVAL %d DAY)",
                     current_time( 'mysql', true ),
@@ -1469,8 +1567,28 @@ class AICOM_Admin {
                 if ( ! $oldest ) {
                     break;
                 }
-                $wpdb->delete( $wpdb->prefix . 'aicom_backups', [ 'id' => $oldest ] );
+                $by_size += (int) $wpdb->delete( $wpdb->prefix . 'aicom_backups', [ 'id' => $oldest ] );
             }
+        }
+
+        // What these covered can no longer be undone — the owner hears about it (AICOMBase site.notice).
+        if ( $by_age ) {
+            AICOM_Base_Events::site_notice(
+                'info',
+                'backups.retention',
+                /* translators: 1: number of snapshots, 2: days */
+                sprintf( _n( 'The daily cleanup deleted %1$d snapshot older than %2$d days. The change it covered can no longer be undone.', 'The daily cleanup deleted %1$d snapshots older than %2$d days. The changes they covered can no longer be undone.', $by_age, 'aicom' ), $by_age, $max_age ),
+                [ 'title' => __( 'Old snapshots deleted', 'aicom' ), 'category' => 'monitoring' ]
+            );
+        }
+        if ( $by_size ) {
+            AICOM_Base_Events::site_notice(
+                'warn',
+                'backups.size_limit',
+                /* translators: 1: size limit in MB, 2: number of snapshots */
+                sprintf( _n( 'Snapshots reached their %1$d MB limit, so the oldest %2$d was deleted and the change it covered can no longer be undone. Raise the limit in AICOM → Snapshots to keep more.', 'Snapshots reached their %1$d MB limit, so the oldest %2$d were deleted and the changes they covered can no longer be undone. Raise the limit in AICOM → Snapshots to keep more.', $by_size, 'aicom' ), $max_mb, $by_size ),
+                [ 'title' => __( 'Snapshot size limit reached', 'aicom' ), 'category' => 'monitoring' ]
+            );
         }
     }
 

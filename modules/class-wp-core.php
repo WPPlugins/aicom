@@ -171,7 +171,9 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
             'class'            => 'write',
             'required_scopes'  => [ 'write.wp.posts' ],
             'supports_dry_run' => true,
-            'description'      => 'Update an existing post.',
+            'description'      => 'Update an existing post.' . ( AICOM_Module_Detector::is_elementor_active()
+                ? ' On a page built with Elementor, visitors see Elementor\'s content, not post_content: change its texts with elementor.page.get_texts / elementor.page.bulk_update_texts instead.'
+                : '' ),
             'input_schema'     => [
                 'id'           => [ 'type' => 'integer', 'required' => true ],
                 'post_title'   => [ 'type' => 'string' ],
@@ -251,7 +253,7 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
         $this->register( 'wp.meta.set', [
             'class'           => 'write',
             'required_scopes' => [ 'manage.meta' ],
-            'description'     => 'Set post meta value (allowlist enforced).',
+            'description'     => 'Set post meta value (allowlist enforced).' . self::elementor_meta_hint(),
             'input_schema'    => [
                 'post_id'    => [ 'type' => 'integer', 'required' => true ],
                 'meta_key'   => [ 'type' => 'string',  'required' => true ],
@@ -263,7 +265,7 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
         $this->register( 'wp.meta.set_many', [
             'class'           => 'write',
             'required_scopes' => [ 'manage.meta' ],
-            'description'     => 'Set multiple post meta values in one call (allowlist enforced per key).',
+            'description'     => 'Set multiple post meta values in one call (allowlist enforced per key).' . self::elementor_meta_hint(),
             'input_schema'    => [
                 'post_id' => [ 'type' => 'integer', 'required' => true ],
                 'meta'    => [ 'required' => true, 'description' => 'Object of meta_key → meta_value pairs. E.g. {"_yoast_title": "...", "_acf_field": "..."}' ],
@@ -292,6 +294,26 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
             'description'      => 'Clear the site\'s caching plugin, if one is active (LiteSpeed Cache, WP Fastest Cache, W3 Total Cache, WP Super Cache, WP Rocket, WP-Optimize, Autoptimize). Call this after a change a visitor would otherwise keep seeing a stale cached version of. A no-op if no supported cache plugin is active.',
             'input_schema'     => [],
             'handler'          => [ $this, 'handle_cache_purge' ],
+        ] );
+
+        // ── Security hardening ────────────────────────────────────────────
+        $this->register( 'wp.security.xmlrpc.get', [
+            'class'           => 'read',
+            'required_scopes' => [ 'read.wp' ],
+            'description'     => 'Whether XML-RPC (xmlrpc.php) is on or off for visitors, and why: the "Disable XML-RPC" setting, AICOM-only mode, and active plugins that need it (Jetpack).',
+            'input_schema'    => [],
+            'handler'         => [ $this, 'handle_xmlrpc_get' ],
+        ] );
+        $this->register( 'wp.security.xmlrpc.set', [
+            'class'            => 'write',
+            'required_scopes'  => [ 'manage.security.hardening' ],
+            'supports_dry_run' => true,
+            'description'      => 'Turn XML-RPC (xmlrpc.php) off, or back on. Off answers every xmlrpc.php request with 403 — a common brute-force target, rarely needed today. Refused while an active plugin needs XML-RPC (Jetpack) unless force=true; the WordPress mobile app needs it too, so ask the site owner if they use it. The previous setting is snapshotted, so Restore session puts it back.',
+            'input_schema'     => [
+                'enabled' => [ 'type' => 'boolean', 'required' => true, 'description' => 'false turns XML-RPC off; true turns it back on.' ],
+                'force'   => [ 'type' => 'boolean', 'description' => 'Turn it off even though an active plugin needs it. Only when the site owner confirms.' ],
+            ],
+            'handler'          => [ $this, 'handle_xmlrpc_set' ],
         ] );
 
         // ── Plugins ───────────────────────────────────────────────────────
@@ -537,7 +559,7 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
         $query_args = [
             'post_type'      => $post_type,
             'post_status'    => sanitize_text_field( $args['status'] ?? 'any' ),
-            'posts_per_page' => min( (int) ( $args['posts_per_page'] ?? 20 ), 100 ),
+            'posts_per_page' => max( 1, min( (int) ( $args['posts_per_page'] ?? 20 ), 100 ) ), // -1 would be "all"
             'paged'          => max( 1, (int) ( $args['paged'] ?? 1 ) ),
         ];
 
@@ -564,7 +586,7 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
                 'post_type'    => $post->post_type,
                 'author'       => (int) $post->post_author,
                 'comment_count'=> (int) $post->comment_count,
-            ];
+            ] + $this->built_with( $post->ID );
         }
 
         return $this->ok( [
@@ -602,6 +624,11 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
             }
         }
 
+        $built = $this->built_with( $post->ID );
+        if ( $built ) {
+            $built['notices'] = [ AICOM_Notices::make( 'info', 'builder.elementor', 'This page is built with Elementor: content is only its fallback copy. Read the texts visitors see with elementor.page.get_texts and change them with elementor.page.bulk_update_texts.' ) ];
+        }
+
         return $this->ok( [
             'id'             => $post->ID,
             'title'          => $post->post_title,
@@ -619,7 +646,7 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
             'terms'          => AICOM_Json::obj( $terms_map ),
             'edit_url'       => get_edit_post_link( $post->ID, 'raw' ),
             'view_url'       => get_permalink( $post->ID ),
-        ], [ 'target_type' => 'post', 'target_id' => $id ] );
+        ] + $built, [ 'target_type' => 'post', 'target_id' => $id ] );
     }
 
     public function handle_posts_create( array $args, array $key_record, bool $dry_run ): array {
@@ -731,8 +758,9 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
             return $this->err( 'DENIED_ALLOWLIST', 'Post type not in allowlist', 'denied_allowlist', 403 );
         }
 
+        $notices = $this->builder_notices( $id, $args );
         if ( $dry_run ) {
-            return $this->ok( [ 'dry_run' => true, 'would_update_id' => $id ] );
+            return $this->ok( [ 'dry_run' => true, 'would_update_id' => $id ] + ( $notices ? [ 'notices' => $notices ] : [] ) );
         }
 
         $data = [ 'ID' => $id ];
@@ -803,11 +831,33 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
         if ( ! $verified ) {
             $response['warning'] = 'Field(s) ' . implode( ', ', $mismatched ) . ' were not stored exactly as requested — check for a duplicate slug suffix, a post-type field restriction, or sanitization.';
         }
+        if ( $notices ) {
+            $response['notices'] = $notices;
+            // Only post_content changed, and visitors of an Elementor page don't see it.
+            if ( $changed_fields === [ 'post_content' ] ) {
+                $response['visible_change'] = false;
+            }
+        }
 
         return $this->ok(
             $response,
             [ 'target_type' => 'post', 'target_id' => $id, 'summary' => $changed_fields ]
         );
+    }
+
+    /** ['built_with' => 'elementor'] for a page Elementor shows to visitors (its data, not post_content), else []. */
+    private function built_with( int $id ): array {
+        return AICOM_Module_Detector::is_elementor_active() && get_post_meta( $id, '_elementor_edit_mode', true ) === 'builder'
+            ? [ 'built_with' => 'elementor' ]
+            : [];
+    }
+
+    /** A page built with Elementor shows visitors its Elementor data, not post_content: say so when post_content is changed. */
+    private function builder_notices( int $id, array $args ): array {
+        if ( ! isset( $args['post_content'] ) || ! $this->built_with( $id ) ) {
+            return [];
+        }
+        return [ AICOM_Notices::make( 'warn', 'builder.elementor', 'This page is built with Elementor; visitors see Elementor\'s content, not post_content — use elementor.page.get_texts / elementor.page.bulk_update_texts.' ) ];
     }
 
     public function handle_posts_preview_url( array $args, array $key_record, bool $dry_run ): array {
@@ -847,6 +897,15 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
             return $this->ok( [ 'dry_run' => true, 'would_trash_id' => $id ] );
         }
 
+        // Already there is what the caller wants, not a failure — e.g. AICOMBase's Undo trashes the posts a session
+        // created, and Restore session may have trashed them first (wp_trash_post() returns false for those).
+        if ( $post->post_status === 'trash' ) {
+            return $this->ok(
+                [ 'id' => $id, 'trashed' => true, 'already_in_trash' => true ],
+                [ 'target_type' => 'post', 'target_id' => $id ]
+            );
+        }
+
         $result = wp_trash_post( $id );
         if ( ! $result ) {
             return $this->err( 'WP_ERROR', 'Failed to trash post', 'error', 500 );
@@ -868,13 +927,13 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
             return $this->ok( [ 'dry_run' => true, 'would_restore_id' => $id ] );
         }
 
-        $result = wp_untrash_post( $id );
+        $result = $this->untrash_to_previous_status( $id );
         if ( ! $result ) {
             return $this->err( 'WP_ERROR', 'Failed to restore post', 'error', 500 );
         }
 
         return $this->ok(
-            [ 'id' => $id, 'restored' => true ],
+            [ 'id' => $id, 'restored' => true, 'status' => get_post_status( $id ) ],
             [ 'target_type' => 'post', 'target_id' => $id ]
         );
     }
@@ -1228,7 +1287,8 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
         // (it returns false both on failure AND when the new value equals the old
         // one) — read the value straight back instead of trusting the boolean.
         $persisted_value = get_post_meta( $post_id, $meta_key, true );
-        $verified        = $persisted_value === $meta_value;
+        $verified        = self::same_meta( $meta_value, $persisted_value );
+        self::after_elementor_data( $post_id, [ $meta_key ] );
 
         $response = [
             'post_id'   => $post_id,
@@ -1286,11 +1346,12 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
         $mismatched = [];
         foreach ( $meta as $key => $value ) {
             $persisted[ $key ] = get_post_meta( $post_id, $key, true );
-            if ( $persisted[ $key ] !== $value ) {
+            if ( ! self::same_meta( $value, $persisted[ $key ] ) ) {
                 $mismatched[] = $key;
             }
         }
         $verified = empty( $mismatched );
+        self::after_elementor_data( $post_id, array_keys( $meta ) );
 
         $response = [
             'post_id'   => $post_id,
@@ -1304,6 +1365,48 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
         }
 
         return $this->ok( $response, [ 'target_type' => 'post_meta', 'target_id' => $post_id ] );
+    }
+
+    /**
+     * Whether the stored meta value is what was asked for. WordPress stores scalars as strings (5 → "5", true → "1"),
+     * and some sites store & as &amp; / &#038; (another plugin's filter: AICOM doesn't kses meta) — the same text,
+     * which was reported as a failed write (puzzleeducenter.ro, 2026-11-26).
+     */
+    private static function same_meta( $requested, $persisted ): bool {
+        if ( $requested === $persisted ) {
+            return true;
+        }
+        if ( is_array( $requested ) || is_array( $persisted ) ) {
+            if ( ! is_array( $requested ) || ! is_array( $persisted ) || array_keys( $requested ) != array_keys( $persisted ) ) {
+                return false;
+            }
+            foreach ( $requested as $k => $v ) {
+                if ( ! self::same_meta( $v, $persisted[ $k ] ) ) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if ( is_object( $requested ) || is_object( $persisted ) ) {
+            return false;
+        }
+        $text = static fn( $v ) => str_replace( [ '&#038;', '&amp;' ], '&', (string) $v );
+        return $text( $requested ) === $text( $persisted );
+    }
+
+    /** A new _elementor_data: drop the post's Elementor caches so visitors get it, as elementor.page.regenerate_assets does. */
+    private static function after_elementor_data( int $post_id, array $keys ): void {
+        if ( in_array( '_elementor_data', $keys, true ) ) {
+            delete_post_meta( $post_id, '_elementor_css' );
+            delete_post_meta( $post_id, '_elementor_element_cache' );
+            delete_post_meta( $post_id, '_elementor_page_assets' );
+        }
+    }
+
+    private static function elementor_meta_hint(): string {
+        return AICOM_Module_Detector::is_elementor_active()
+            ? ' For the texts of an Elementor page use elementor.page.bulk_update_texts or elementor.widget.update_field: writing _elementor_data replaces the whole layout.'
+            : '';
     }
 
     public function handle_meta_delete( array $args, array $key_record, bool $dry_run ): array {
@@ -1381,6 +1484,59 @@ class AICOM_Module_WP_Core extends AICOM_Module_Base {
             'purged'   => true,
             'problems' => $problems,
         ] );
+    }
+
+    /** XML-RPC as visitors get it, and why. */
+    private function xmlrpc_state(): array {
+        return [
+            'xmlrpc_enabled'              => ! AICOM_Xmlrpc::is_off(),
+            'disabled_by_setting'         => AICOM_Xmlrpc::is_disabled_by_setting(),
+            'disabled_by_aicom_only_mode' => AICOM_Lockdown::is_enabled(),
+            'needed_by'                   => array_values( AICOM_Xmlrpc::needed_by() ),
+        ];
+    }
+
+    public function handle_xmlrpc_get( array $args, array $key_record, bool $dry_run ): array {
+        return $this->ok( $this->xmlrpc_state() );
+    }
+
+    public function handle_xmlrpc_set( array $args, array $key_record, bool $dry_run ): array {
+        // A missing value must never read as "false" (that would turn XML-RPC off): only real booleans count.
+        $raw     = $args['enabled'] ?? null;
+        $enabled = is_bool( $raw ) ? $raw : ( ( is_string( $raw ) && $raw !== '' ) || is_int( $raw ) ? filter_var( $raw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE ) : null );
+        if ( $enabled === null ) {
+            return $this->err( 'MISSING_PARAM', 'Parameter enabled is required: false turns XML-RPC off, true turns it back on.', 'validation_failed' );
+        }
+        $force   = isset( $args['force'] ) && filter_var( $args['force'], FILTER_VALIDATE_BOOLEAN );
+        $disable = ! $enabled;
+        $before  = $this->xmlrpc_state();
+
+        if ( $disable && $before['needed_by'] && ! $force ) {
+            return $this->err(
+                'XMLRPC_NEEDED',
+                sprintf( 'Not turned off: %s is active and needs XML-RPC, so turning it off would break it. Pass force=true only if the site owner confirms.', implode( ', ', $before['needed_by'] ) ),
+                'validation_failed',
+                409
+            );
+        }
+
+        $changed = AICOM_Xmlrpc::is_disabled_by_setting() !== $disable;
+        if ( $dry_run ) {
+            return $this->ok( array_merge( $before, [ 'dry_run' => true, 'would_change' => $changed ] ) );
+        }
+        if ( $changed ) {
+            AICOM_Xmlrpc::set_disabled( $disable );
+        }
+
+        // Read back what visitors now get.
+        $after = $this->xmlrpc_state();
+        $out   = array_merge( $after, [ 'changed' => $changed, 'verified' => $after['disabled_by_setting'] === $disable ] );
+        if ( $enabled && $after['disabled_by_aicom_only_mode'] ) {
+            $out['note'] = 'XML-RPC stays off: AICOM-only mode is on, and it turns XML-RPC off too (AICOM → Safety).';
+        } elseif ( $disable && $before['needed_by'] ) {
+            $out['note'] = sprintf( 'Turned off although %s needs XML-RPC (forced).', implode( ', ', $before['needed_by'] ) );
+        }
+        return $this->ok( $out, [ 'target_type' => 'option', 'target_id' => AICOM_Xmlrpc::OPTION ] );
     }
 
     public function handle_plugins_list( array $args, array $key_record, bool $dry_run ): array {

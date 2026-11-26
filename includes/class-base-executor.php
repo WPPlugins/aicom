@@ -20,7 +20,9 @@ defined( 'ABSPATH' ) || exit;
 class AICOM_Base_Executor {
 
     const NONCE_TTL       = 1200; // > max token lifetime (900 s)
-    const RESULT_MAX_JSON = 60000;
+    const RESULT_MAX_JSON = 200000;
+    /** Per text field, when a result is over RESULT_MAX_JSON. Non-ASCII text JSON-encodes up to 6 bytes a character. */
+    const FIELD_MAX_CHARS = 30000;
 
     // ── entry point (called from the heartbeat command loop) ──────────────
 
@@ -125,6 +127,15 @@ class AICOM_Base_Executor {
                 ? sprintf( '%s completed in %d ms', $tool, $ms )
                 : sprintf( '%s failed: %s', $tool, (string) ( $result['error']['message'] ?? 'error' ) ),
         ];
+        // The tool's notices go where AICOMBase shows them (under the result, and to the AI) when it lists the
+        // feature; to any other AICOMBase they stay part of the result, as they are for every MCP client.
+        if ( isset( $result['result']['notices'] ) && AICOM_Base_State::base_supports( 'notices' ) ) {
+            $notices = AICOM_Notices::clean( $result['result']['notices'] );
+            unset( $result['result']['notices'] );
+            if ( $notices ) {
+                $body['notices'] = $notices;
+            }
+        }
         if ( isset( $result['result'] ) ) {
             $body['result'] = $result['result'] ?: new stdClass();
         }
@@ -177,8 +188,15 @@ class AICOM_Base_Executor {
                 $r = $resp['result'] ?? null;
                 if ( is_array( $r ) && empty( $r['isError'] ) ) {
                     $out['status'] = 'completed';
-                    $data          = $r['structuredContent'] ?? $r;
-                    unset( $data['content'], $data['structuredContent'], $data['request_id'], $data['_meta'] );
+                    // structuredContent IS the tool's data: its own `content` (a post's text, from wp.posts.get)
+                    // must stay. Only the bare MCP envelope carries content/structuredContent of its own.
+                    if ( isset( $r['structuredContent'] ) && is_array( $r['structuredContent'] ) ) {
+                        $data = $r['structuredContent'];
+                    } else {
+                        $data = $r;
+                        unset( $data['content'], $data['structuredContent'] );
+                    }
+                    unset( $data['request_id'], $data['_meta'] );
                     $out['result'] = self::bound( $data );
                 } else {
                     $err = is_array( $r ) ? ( $r['error'] ?? [] ) : ( $resp['error'] ?? [] );
@@ -209,13 +227,37 @@ class AICOM_Base_Executor {
         return $out;
     }
 
-    /** Keep the reported result bounded. */
+    /**
+     * Keep the reported result bounded. Over the limit, the long text fields are cut first (a page's content,
+     * Elementor data) and listed in `_truncated` (path => original length), so the rest of the result stays whole;
+     * only if that still doesn't fit is the whole result replaced by a preview.
+     */
     private static function bound( $data ): array {
+        $data = is_array( $data ) ? $data : [ 'value' => $data ];
         $json = (string) wp_json_encode( $data );
         if ( strlen( $json ) <= self::RESULT_MAX_JSON ) {
-            return is_array( $data ) ? $data : [ 'value' => $data ];
+            return $data;
+        }
+        $cut    = [];
+        $capped = self::cut_long_strings( $data, '', $cut );
+        if ( $cut && strlen( (string) wp_json_encode( $capped ) ) <= self::RESULT_MAX_JSON ) {
+            return $capped + [ '_truncated' => $cut ];
         }
         return [ 'truncated' => true, 'bytes' => strlen( $json ), 'preview' => substr( $json, 0, 2000 ) ];
+    }
+
+    /** Strings longer than FIELD_MAX_CHARS, cut to it; $cut collects path => original length. */
+    private static function cut_long_strings( array $data, string $path, array &$cut ): array {
+        foreach ( $data as $k => $v ) {
+            $p = '' === $path ? (string) $k : $path . '.' . $k;
+            if ( is_array( $v ) ) {
+                $data[ $k ] = self::cut_long_strings( $v, $p, $cut );
+            } elseif ( is_string( $v ) && mb_strlen( $v ) > self::FIELD_MAX_CHARS ) {
+                $cut[ $p ]  = mb_strlen( $v );
+                $data[ $k ] = mb_substr( $v, 0, self::FIELD_MAX_CHARS );
+            }
+        }
+        return $data;
     }
 
     // ── reporting ─────────────────────────────────────────────────────────
@@ -236,13 +278,40 @@ class AICOM_Base_Executor {
         if ( $tt === '' ) {
             return;
         }
+        // Keep it before sending, drop it once delivered: the result is not lost if AICOMBase is briefly
+        // unreachable, nor if this process is ended mid-send (the next tick re-sends it, and a redelivered
+        // command sees it already has an outcome — see report_interrupted()).
+        $pending        = (array) AICOM_Base_State::get( 'pending_results', [] );
+        $pending[ $tt ] = $body;
+        AICOM_Base_State::update( [ 'pending_results' => array_slice( $pending, -20, null, true ) ] );
+
         $res = AICOM_Base_Client::site_request( 'POST', '/api/v1/site/tasks/' . rawurlencode( $tt ) . '/result', $body, [ 'timeout' => 20 ] );
-        if ( ! $res['ok'] ) {
-            // Keep it for the next tick — the result is not lost if AICOMBase is briefly unreachable.
-            $pending   = (array) AICOM_Base_State::get( 'pending_results', [] );
-            $pending[ $tt ] = $body;
-            AICOM_Base_State::update( [ 'pending_results' => array_slice( $pending, -20, null, true ) ] );
+        if ( $res['ok'] ) {
+            $pending = (array) AICOM_Base_State::get( 'pending_results', [] );
+            unset( $pending[ $tt ] );
+            AICOM_Base_State::update( [ 'pending_results' => $pending ] );
         }
+    }
+
+    /**
+     * A redelivered execute whose claim exists but that was never marked done: the process that claimed it
+     * ended before finishing (e.g. LiteSpeed ending PHP when the caller hung up — www.anconav.ro, 2026-11-04).
+     * Unless its real result is still queued to send, report it as failed so AICOMBase and the AI find out
+     * now instead of waiting out a timeout. It may have been stopped mid-tool, so the outcome is unknown —
+     * the AI must read back before retrying. AICOMBase keeps the first result per target, so this can't
+     * overwrite a real one that already arrived.
+     */
+    public static function report_interrupted( array $cmd ): void {
+        $tt = (string) ( $cmd['task_target_id'] ?? '' );
+        if ( $tt === '' || isset( ( (array) AICOM_Base_State::get( 'pending_results', [] ) )[ $tt ] ) ) {
+            return;
+        }
+        AICOM_Base_Connection::audit( 'base.execute', 'error', [ 'reason' => 'interrupted', 'task_target_id' => $tt ] );
+        self::report( $tt, [
+            'status'  => 'failed',
+            'summary' => 'Interrupted: the site stopped while handling this task',
+            'error'   => 'INTERRUPTED: the site stopped while handling this task (for example, the host ended the PHP process), so whether the tool ran is unknown. Read the current state back before retrying.',
+        ] );
     }
 
     /** Retry results that could not be delivered earlier. */
